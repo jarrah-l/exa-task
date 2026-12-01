@@ -12,14 +12,18 @@ from .normalize import fold
 from .vocab import PLACE_ALIASES
 
 
+COMPANY_FIELDS = ("employer", "company", "staff_past_employer")
+SCHOOL_FIELDS = ("school", "staff_school", "founder_school")
+
+
 class PeopleResolver:
     def __init__(self, gazetteer: Gazetteer):
         self.gaz = gazetteer
 
     def resolve(self, plan: QueryPlan) -> QueryPlan:
         for c in plan.constraints:
-            if c.field in ("employer", "company", "school") and c.resolved is None:
-                lookup = self.gaz.school if c.field == "school" else self.gaz.company
+            if c.field in COMPANY_FIELDS + SCHOOL_FIELDS and c.resolved is None:
+                lookup = self.gaz.school if c.field in SCHOOL_FIELDS else self.gaz.company
                 keys: list[str] = []
                 for name in c.value:
                     found = lookup(name, fuzzy=True)

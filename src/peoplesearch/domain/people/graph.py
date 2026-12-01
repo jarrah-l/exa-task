@@ -74,6 +74,26 @@ def _industry(c: Constraint, v: dict, P: _Params) -> str:
             f"OR any(t IN {terms} WHERE any(k IN {node}.categories WHERE k CONTAINS t)))")
 
 
+def _school(c: Constraint, v: dict, P: _Params) -> str:
+    return f"{v['s']}.key IN {P(c.resolved)}" if c.resolved else f"{v['s']}.key IN {P(_terms(c.value))}"
+
+
+def _staff(c: Constraint, v: dict, P: _Params) -> str:
+    """Company conditions that hold through one of its current employees."""
+    c_ = v["c"]
+    if c.field == "staff_past_employer":
+        # Previously at the other company, and not merely a second current role there.
+        other = _employer(c, {"c": "o_"}, P)
+        return (f"EXISTS {{ MATCH ({c_})<-[w_:WORKED_AT]-(:Person)-[x_:WORKED_AT]->(o_:Company) "
+                f"WHERE w_.is_current AND NOT x_.is_current AND o_ <> {c_} AND {other} }}")
+    school = _school(c, {"s": "s_"}, P)
+    founder = ""
+    if c.field == "founder_school":
+        founder = f" AND (w_.seniority = 'Founder' OR {_word_match('w_.title_norm', ['founder', 'co founder', 'cofounder'], P)})"
+    return (f"EXISTS {{ MATCH ({c_})<-[w_:WORKED_AT]-(:Person)-[:STUDIED_AT]->(s_:School) "
+            f"WHERE w_.is_current{founder} AND {school} }}")
+
+
 # field -> condition builder. ``v`` maps role names (p, w, c, e, s) to Cypher variables in scope.
 CONDITIONS: dict[str, Callable[[Constraint, dict, _Params], str]] = {
     "employer": _employer,
@@ -88,8 +108,10 @@ CONDITIONS: dict[str, Callable[[Constraint, dict, _Params], str]] = {
     "founded_year": lambda c, v, P: _range(f"{v['c']}.founded_year", c.value, P),
     "total_funding": lambda c, v, P: _range(f"{v['c']}.total_funding", c.value, P),
     "revenue": lambda c, v, P: _range(f"{v['c']}.revenue", c.value, P),
-    "school": lambda c, v, P: (f"{v['s']}.key IN {P(c.resolved)}" if c.resolved
-                               else f"{v['s']}.key IN {P(_terms(c.value))}"),
+    "school": _school,
+    "staff_past_employer": _staff,
+    "staff_school": _staff,
+    "founder_school": _staff,
     "degree": lambda c, v, P: _word_match(f"{v['e']}.degree_norm", c.value, P),
     "graduation_year": lambda c, v, P: _range(f"{v['e']}.to_year", c.value, P),
     "location": lambda c, v, P: f"any(t IN {P(_terms(c.value))} WHERE {v['p']}.location_norm CONTAINS t)",
