@@ -2,7 +2,8 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY pyproject.toml ./
 COPY src ./src
-RUN pip install --no-cache-dir ".[fastembed,wordllama]"
+# wordllama (offline test embedder) is left out: it has no arm64 Linux wheel and would need a compiler.
+RUN pip install --no-cache-dir ".[fastembed]"
 # Data is mounted read-only; indexes and the downloaded embedding model persist in ./var.
 ENV PS_DATA_DIR=/app/data \
     PS_INDEX_DIR=/app/var/lancedb \
