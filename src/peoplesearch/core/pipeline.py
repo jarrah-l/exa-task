@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import trace
 from .backends import Backends
+from .catalog import FieldKind
 from .domain import Domain
 from .executor import Executor
 from .interfaces import QueryParser
@@ -31,7 +32,7 @@ class SearchPipeline:
     def __init__(self, domain: Domain, parser: QueryParser, executor: Executor, backends: Backends = Backends(),
                  tags: TagResolver | None = None, verifier: Verifier | None = None,
                  verify_default: bool = False, total_deadline_ms: float = 900, hints_default: bool = False,
-                 synonyms: Synonyms | None = None):
+                 synonyms: Synonyms | None = None, soft_tags: bool = False):
         self.domain = domain
         self.parser = parser
         self.executor = executor
@@ -41,6 +42,9 @@ class SearchPipeline:
         self.verify_default = verify_default  # whether requests that don't choose verify
         self.total_deadline_ms = total_deadline_ms  # request budget the verifier must fit in
         self.hints_default = hints_default  # whether the parser is shown matching vocabulary values
+        # Experiment switch: TAGS constraints only rank, never filter. Tags miss many relevant records
+        # (a health-tech company filed under software), so a hard tag filter caps recall.
+        self.soft_tags = soft_tags
         self.synonyms = synonyms or Synonyms()  # equivalent names supplied as data (renames, nicknames)
 
     async def search(
@@ -72,6 +76,11 @@ class SearchPipeline:
         plan = self.domain.resolver.resolve(self.synonyms.expand(plan))
         if self.tags:
             plan = await run_in_threadpool(self.tags.resolve, plan)
+        if self.soft_tags:
+            for c in plan.constraints:
+                spec = self.domain.catalog.get(c.field)
+                if spec is not None and spec.kind is FieldKind.TAGS and not c.negate:
+                    c.required = False
         t_resolve = time.perf_counter()
         trace.record("resolve", plan=plan.model_dump(mode="json"))
         ex = route(plan, self.domain.catalog, backends)
