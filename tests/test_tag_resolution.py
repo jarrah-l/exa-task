@@ -181,3 +181,29 @@ def test_hints_list_values_per_field_for_the_target_and_reach_the_parser(tmp_pat
     asyncio.run(pipe.search("ai people", hints=True))
     asyncio.run(pipe.search("ai people"))
     assert seen[0] and '"ai"' in seen[0] and seen[1] is None
+
+
+def test_hints_add_values_nearest_the_whole_query_from_the_local_model(tmp_path):
+    from peoplesearch.core.vocab_build import write_local_vectors
+
+    vocab = write_vocab(tmp_path)
+    # A stand-in local model: two dimensions, "food" queries point at pizza.
+    space = {"machine learning": [1, 0], "ai": [1, 0.1], "fintech": [0.2, 1], "pizza": [0, 1], "robotics": [1, 1]}
+
+    class Local:
+        def embed(self, texts):
+            return np.stack([_unit(space.get(t, [0.05, 1])) for t in texts])
+
+    assert write_local_vectors("company_tags", Local(), tmp_path / "vocab") == 5
+    vocab = VocabIndex.for_index_dir(tmp_path, "company_tags")  # reload with the local vectors
+    assert vocab.has_local and [v for v, _, _ in vocab.nearest_local(_unit([0, 1]), 2)] == ["pizza", "fintech"]
+    resolver = TagResolver(CATALOG, {"company_tags": vocab}, FakeEmbed(), local_embed=Local().embed, hint_neighbours=1)
+    hint = resolver.hints("where to eat", "person")  # no word of the query is a value
+    assert hint and '"pizza"' in hint
+    assert TagResolver(CATALOG, {"company_tags": vocab}, FakeEmbed()).hints("where to eat", "person") is None
+
+
+def test_stale_local_vectors_are_ignored(tmp_path):
+    vocab = write_vocab(tmp_path)
+    np.save(tmp_path / "vocab" / "company_tags.local.npy", np.ones((2, 3), dtype=np.float32))
+    assert VocabIndex.for_index_dir(tmp_path, "company_tags").has_local is False

@@ -7,7 +7,8 @@ then matches exactly. A phrase that already is a vocabulary value uses the vecto
 others share one embedding call, so a plan made only of real values resolves with no API call at all.
 
 ``hints`` is the other direction: before the parser runs, it lists the values that contain words of the
-query, so the parser can answer with values the data really has.
+query, plus (when an in-process embedder and its vectors exist) the values nearest the whole query, so the
+parser can answer with values the data really has.
 """
 
 from __future__ import annotations
@@ -30,12 +31,15 @@ EmbedQueries = Callable[[Sequence[str]], np.ndarray]
 
 class TagResolver:
     def __init__(self, catalog: FieldCatalog, vocabs: Mapping[str, VocabIndex], embed: EmbedQueries,
-                 tau: float = 0.6, limit: int = 300):
+                 tau: float = 0.6, limit: int = 300, local_embed: EmbedQueries | None = None,
+                 hint_neighbours: int = 8):
         self.catalog = catalog
         self.vocabs = vocabs
         self.embed = embed
         self.tau = tau
         self.limit = limit
+        self.local_embed = local_embed  # in-process model for hints; None means word matches only
+        self.hint_neighbours = hint_neighbours
 
     def _tag_constraints(self, plan: QueryPlan) -> list[tuple[Constraint, VocabIndex, list[str]]]:
         found = []
@@ -98,9 +102,18 @@ class TagResolver:
             if f.kind is FieldKind.TAGS and f.vocab and (target is None or target in f.targets):
                 fields_by_vocab.setdefault(f.vocab, []).append(f.name)
         lines = []
+        query_vector = None
         for name, fields in fields_by_vocab.items():
             vocab = self.vocabs.get(name)
-            found = vocab.containing(query) if vocab is not None else []
+            if vocab is None:
+                continue
+            found = dict(vocab.containing(query))
+            if self.local_embed is not None and vocab.has_local:
+                if query_vector is None:
+                    query_vector = self.local_embed([query])[0]
+                for value, _, count in vocab.nearest_local(query_vector, self.hint_neighbours):
+                    found.setdefault(value, count)
+            found = list(found.items())
             if found:
                 lines.append(f"- {', '.join(fields)}: " + ", ".join(f'"{v}" ({n})' for v, n in found))
         if not lines:

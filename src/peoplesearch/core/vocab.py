@@ -41,6 +41,8 @@ class VocabIndex:
         self._values: list[str] = []
         self._counts: list[int] = []
         self._vectors: np.ndarray | None = None
+        self._local_file = directory / f"{name}.local.npy"
+        self._local: np.ndarray | None = None  # same values embedded by the in-process model, if built
         self._by_value: dict[str, int] = {}  # lower-cased value -> row
         self._by_word: dict[str, list[int]] = {}  # word -> rows whose value contains it
         self._padded: list[str] = []  # each value's words joined and space-padded, for run matching
@@ -69,6 +71,12 @@ class VocabIndex:
                 self._values = [r["value"] for r in rows]
                 self._counts = [int(r["count"]) for r in rows]
                 self._vectors = vectors
+                if self._local_file.exists():
+                    local = np.load(self._local_file).astype(np.float32, copy=False)
+                    if len(local) == len(rows):
+                        self._local = local
+                    else:
+                        log.warning("vocabulary %r: local vectors are stale (%d rows); ignored", self.name, len(local))
                 self._by_value = {v.lower(): i for i, v in enumerate(self._values)}
                 self._padded = [" " + " ".join(words(v)) + " " for v in self._values]
                 by_word: dict[str, list[int]] = defaultdict(list)
@@ -97,6 +105,19 @@ class VocabIndex:
             return None
         i = self._by_value.get(phrase.strip().lower())
         return None if i is None else self._values[i]
+
+    @property
+    def has_local(self) -> bool:
+        return self.available and self._local is not None
+
+    def nearest_local(self, vector: np.ndarray, limit: int) -> list[tuple[str, float, int]]:
+        """The ``limit`` values nearest to ``vector`` in the in-process model's space: (value, similarity, count)."""
+        if not self.has_local or limit <= 0:
+            return []
+        sims = self._local @ np.asarray(vector, dtype=np.float32)
+        top = np.argpartition(-sims, min(limit, len(sims)) - 1)[:limit]
+        top = top[np.argsort(-sims[top], kind="stable")]
+        return [(self._values[i], float(sims[i]), self._counts[i]) for i in top]
 
     def vector(self, value: str) -> np.ndarray | None:
         """The stored embedding of an exact value (as spelled by ``has``)."""

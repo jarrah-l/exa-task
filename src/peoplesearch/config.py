@@ -60,6 +60,12 @@ class Settings(BaseSettings):
     # Show the LLM parser the vocabulary values that contain words of the query, so it can answer with
     # real values (resolved from stored vectors, no embedding call). Requests can override with ?hints=.
     vocab_hints: bool = False
+    # Optional in-process model (an ONNX export plus tokenizer.json, e.g. bge-small-en-v1.5) used only to
+    # add the vocabulary values nearest the whole query to those hints. Its vectors are built with
+    # ``peoplesearch vocab-local``. Unset: hints use word matches alone.
+    value_embedder_dir: Path | None = None
+    value_embedder_pooling: str = "cls"  # "cls" for BGE models, "mean" for MiniLM-style ones
+    hint_neighbours: int = 8  # values per vocabulary taken from the local model
     # Retrieval systems searches may use: any of vector, lexical, graph (comma separated), or "all".
     # Requests can override this with ?backends=. Mainly for ablations.
     backends: str = "all"

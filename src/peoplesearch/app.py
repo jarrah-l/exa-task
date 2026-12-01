@@ -59,6 +59,19 @@ def make_verifier(settings: Settings) -> Verifier | None:
     return Verifier(reranker, settings.verify_depth, settings.verify_weight)
 
 
+def make_value_embedder(settings: Settings):
+    """The in-process value-linking model, or None when not configured or not installed."""
+    if not settings.value_embedder_dir:
+        return None
+    try:
+        from .infra.local_embedder import OnnxEmbedder
+
+        return OnnxEmbedder(settings.value_embedder_dir, settings.value_embedder_pooling)
+    except (ImportError, OSError) as e:
+        log.warning("value embedder unavailable, hints use word matches only: %s", e)
+        return None
+
+
 def build_pipeline(settings: Settings) -> SearchPipeline:
     neo4j, text = make_stores(settings)
     domain = build_domain(neo4j, text, settings.index_dir)
@@ -70,7 +83,9 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
     parser = SpeculativeParser(domain.fallback_parser, make_llm_parser(settings, domain), settings.llm_deadline_ms,
                                on_fast_plan=warm_text_query)
     executor = Executor(domain, max_graph_candidates=settings.max_graph_candidates)
-    tags = TagResolver(domain.catalog, domain.vocabs, domain.text.embed_queries, settings.tag_tau, settings.tag_limit)
+    local = make_value_embedder(settings)
+    tags = TagResolver(domain.catalog, domain.vocabs, domain.text.embed_queries, settings.tag_tau, settings.tag_limit,
+                       local_embed=local.embed if local else None, hint_neighbours=settings.hint_neighbours)
     return SearchPipeline(domain, parser, executor, Backends.parse(settings.backends), tags,
                           verifier=make_verifier(settings), verify_default=settings.verify_enabled,
                           total_deadline_ms=settings.total_deadline_ms, hints_default=settings.vocab_hints)

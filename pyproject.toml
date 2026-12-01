@@ -17,6 +17,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx>=0.27"]
+# In-process value linking (PS_VALUE_EMBEDDER_DIR); retrieval never uses it.
+local-values = ["onnxruntime>=1.18", "tokenizers>=0.19"]
 
 [project.scripts]
 peoplesearch = "peoplesearch.cli:main"
