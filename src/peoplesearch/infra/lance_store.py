@@ -39,16 +39,21 @@ class LanceTextStore:
 
     # ------------------------------------------------------------------ write
 
-    def build_collection(self, name: str, rows: list[dict[str, Any]]) -> int:
+    def build_collection(self, name: str, rows: list[dict[str, Any]], chunk: int = 8192) -> int:
         """(Re)create a collection. Rows need chunk_id, entity_id, text; vectors are computed here.
 
-        All texts are embedded in one call (so the embedder can parallelise across the whole set) and
-        written in a single table create, which is much faster than many small appends.
+        Rows are embedded and written in chunks so peak memory stays bounded by ``chunk`` rows'
+        worth of vectors and activations, whatever the corpus size.
         """
-        vectors = self.embedder.embed_documents([r["text"] for r in rows])
-        for r, v in zip(rows, vectors):
-            r["vector"] = v
-        table = self.db.create_table(name, rows, mode="overwrite")
+        table = None
+        for i in range(0, len(rows), chunk):
+            part = rows[i : i + chunk]
+            vectors = self.embedder.embed_documents([r["text"] for r in part])
+            part = [{**r, "vector": v} for r, v in zip(part, vectors)]
+            if table is None:
+                table = self.db.create_table(name, part, mode="overwrite")
+            else:
+                table.add(part)
         table.create_index("text", config=FTS(), replace=True)
         table.create_scalar_index("entity_id", replace=True)
         self._tables.pop(name, None)

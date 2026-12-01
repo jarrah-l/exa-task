@@ -5,8 +5,11 @@ services:
     image: neo4j:5-community
     environment:
       NEO4J_AUTH: neo4j/peoplesearch
-      NEO4J_server_memory_heap_max__size: 2G
-      NEO4J_server_memory_pagecache_size: 1G
+      # Explicit caps: the graph is ~100k nodes/rels, so 1 GB heap + 512 MB page cache is ample.
+      NEO4J_server_memory_heap_initial__size: 512M
+      NEO4J_server_memory_heap_max__size: 1G
+      NEO4J_server_memory_pagecache_size: 512M
+    mem_limit: 2g
     ports: ["7474:7474", "7687:7687"]
     volumes: [neo4j-data:/data]
     healthcheck:
@@ -28,6 +31,7 @@ services:
       - ./data:/app/data:ro
       - ./var:/app/var
     ports: ["8000:8000"]
+    mem_limit: 4g  # hard ceiling for embedding at ingest + serving
 
 secrets:
   openrouter_key:
