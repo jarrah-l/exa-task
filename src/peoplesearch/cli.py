@@ -24,6 +24,7 @@ def main() -> None:
     s.add_argument("query")
     s.add_argument("-k", type=int, default=10)
     s.add_argument("--type", choices=["person", "company"])
+    s.add_argument("--backends", help="comma-separated subset of vector,lexical,graph (default: all)")
     args = ap.parse_args()
     settings = get_settings()
 
@@ -44,8 +45,10 @@ def main() -> None:
         uvicorn.run("peoplesearch.api.app:app", host=args.host, port=args.port)
     elif args.cmd == "search":
         from peoplesearch.app import build_pipeline
+        from peoplesearch.core.backends import Backends
 
-        resp = asyncio.run(build_pipeline(settings).search(args.query, args.k, target=args.type))
+        backends = Backends.parse(args.backends) if args.backends else None
+        resp = asyncio.run(build_pipeline(settings).search(args.query, args.k, target=args.type, backends=backends))
         print(resp.model_dump_json(indent=2))
 
 

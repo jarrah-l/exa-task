@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     # --- search -----------------------------------------------------------
     default_k: int = 25
     max_graph_candidates: int = 2000
+    # Retrieval systems searches may use: any of vector, lexical, graph (comma separated), or "all".
+    # Requests can override this with ?backends=. Mainly for ablations.
+    backends: str = "all"
 
     def resolved_llm_key(self) -> str | None:
         if self.llm_api_key:

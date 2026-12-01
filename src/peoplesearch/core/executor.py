@@ -58,11 +58,14 @@ class Executor:
         notes = list(ex.notes)
         entity = self.domain.entity(ex.target)
         # Embed the text query while expansion and the graph query run (matters for API embedders).
-        if ex.text_query:
+        if ex.text_query and ex.text_mode in ("hybrid", "vector"):
             self.domain.text.prefetch([ex.text_query])
 
         with timer("expand"):
-            graph_constraints = list(ex.graph) + [self._expand(c, ex.target, notes) for c in ex.expansions]
+            graph_constraints = list(ex.graph) + [self._expand(c, ex, notes) for c in ex.expansions]
+        if not graph_constraints and not ex.text_query:
+            notes.append("Nothing in the query can be served by the enabled backends.")
+            return ExecutionResult([], notes, timer.timings)
 
         graph_hits: list[GraphHit] | None = None
         # With only soft constraints the graph cannot filter, only boost; text then picks candidates.
@@ -86,6 +89,7 @@ class Executor:
                     limit=k * TEXT_OVERFETCH,
                     restrict_ids=restrict,
                     where=entity.text_where,
+                    mode=ex.text_mode,
                 )
 
         with timer("rank"):
@@ -96,7 +100,7 @@ class Executor:
 
     # ------------------------------------------------------------------ stages
 
-    def _expand(self, c: Constraint, target: str, notes: list[str]) -> Constraint:
+    def _expand(self, c: Constraint, ex: ExecutionPlan, notes: list[str]) -> Constraint:
         """Turn e.g. ``similar_company ~ PitchBook`` into ``employer IN [hits]`` via text search."""
         spec = self.catalog.get(c.field)
         assert spec and spec.expansion
@@ -108,7 +112,8 @@ class Executor:
             docs = self.domain.text.fetch(spec.expansion.collection, c.resolved[:1])
             if docs:
                 seed, seed_vector = docs[0].text[:1000], docs[0].vector
-        hits = self.domain.text.search(spec.expansion.collection, seed, limit=spec.expansion.top_n, vector=seed_vector)
+        hits = self.domain.text.search(spec.expansion.collection, seed, limit=spec.expansion.top_n,
+                                       vector=seed_vector, mode=ex.text_mode)
         ids, names = [], []
         for h in hits:
             if h.entity_id not in ids:
@@ -117,7 +122,7 @@ class Executor:
         label = c.value.get("name", seed) if isinstance(c.value, dict) else seed
         notes.append(f"{c.field} '{label[:60]}' expanded to {len(ids)} matches: {', '.join(names[:8])}…")
         return Constraint(
-            field=spec.expansion.rewrite_to[target],
+            field=spec.expansion.rewrite_to[ex.target],
             op=Op.IN,
             value=names,
             resolved=ids,

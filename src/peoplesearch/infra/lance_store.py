@@ -101,20 +101,33 @@ class LanceTextStore:
         restrict_ids: Sequence[str] | None = None,
         where: str | None = None,
         vector: np.ndarray | None = None,
+        mode: str = "hybrid",
     ) -> list[TextHit]:
         filters = [where] if where else []
         if restrict_ids is not None:
             if not restrict_ids:
                 return []
             filters.append(f"entity_id IN ({_sql_list(restrict_ids)})")
-        q = (
-            self._table(collection)
-            .search(query_type="hybrid")
-            .vector(vector if vector is not None else self.embedder.embed_query(text))
-            .text(text)
-            .limit(limit)
-            .rerank(self.reranker)
-        )
+        table = self._table(collection)
+        if mode != "lexical" and vector is None:
+            vector = self.embedder.embed_query(text)
+        if mode == "hybrid":
+            q = (
+                table.search(query_type="hybrid")
+                .vector(vector)
+                .text(text)
+                .limit(limit)
+                .rerank(self.reranker)
+            )
+            score_of = lambda row: float(row["_relevance_score"])  # noqa: E731
+        elif mode == "vector":
+            q = table.search(vector, query_type="vector").limit(limit)
+            score_of = lambda row: 1.0 / (1.0 + float(row["_distance"]))  # noqa: E731
+        elif mode == "lexical":
+            q = table.search(text, query_type="fts").limit(limit)
+            score_of = lambda row: float(row["_score"])  # noqa: E731
+        else:
+            raise ValueError(f"unknown text search mode {mode!r}")
         if filters:
             q = q.where(" AND ".join(f"({f})" for f in filters), prefilter=True)
-        return [self._hit(row, float(row["_relevance_score"])) for row in q.to_list()]
+        return [self._hit(row, score_of(row)) for row in q.to_list()]

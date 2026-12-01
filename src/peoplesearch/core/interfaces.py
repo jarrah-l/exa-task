@@ -50,8 +50,9 @@ class TextStore(Protocol):
         restrict_ids: Sequence[str] | None = None,
         where: str | None = None,
         vector: np.ndarray | None = None,
+        mode: str = "hybrid",
     ) -> list[TextHit]:
-        """Hybrid (dense + lexical) search over one collection, best first.
+        """Search one collection, best first. ``mode``: ``hybrid`` (dense + lexical), ``vector`` or ``lexical``.
 
         ``vector`` replaces the embedding of ``text`` for the dense half, e.g. a stored document's own
         vector for "more like this", which saves an embedding call.
