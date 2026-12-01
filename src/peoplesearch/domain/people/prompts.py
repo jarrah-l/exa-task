@@ -4,12 +4,10 @@ GUIDANCE = """\
 Guidance:
 - Prefer structured fields over text_query whenever a field fits; put only the leftover intent in text_query.
 - employer/company/school values are names as a user would write them ("Google", "Stanford University").
-- title values are phrases found in job titles; include common variants (e.g. "software engineer", "developer").
-  Use title only for a specific role ("backend engineer", "product designer", "CTO").
-- A department plus a level or generic role word ("sales leaders", "marketing directors", "engineering
-  managers") is function + seniority, not title: real titles vary too much ("Regional Sales Director",
-  "AVP, Commercial") for phrase matching. Make both required.
-- Use seniority only for level words (senior, director, VP, head, chief, founder), with the allowed values.
+- title is the role as the user phrased it ("sales leader", "backend engineer", "head of AI"). It is matched
+  semantically against job descriptions, so give one short phrase; do not list title variants or synonyms.
+- seniority and function use the allowed values only. When a title is also given they refine ranking, so set
+  required=false; make them required only when the level/department is the whole ask ("executives in fintech").
 - "former X" / "used to work at X" / "left X" means temporal=former on employer X. "at X" means current.
 - Role words that describe the same job as an employer share its temporal.
 - Companies described by their people use staff_past_employer ("companies that hired ex-Uber engineers"),
@@ -23,38 +21,40 @@ EXAMPLES: list[tuple[str, dict]] = [
     ("senior backend engineers in Berlin", {
         "target": "person",
         "constraints": [
-            {"field": "title", "op": "match", "value": ["backend engineer", "backend developer", "software engineer"],
-             "temporal": "current", "required": True},
+            {"field": "title", "op": "match", "value": ["backend engineer"], "temporal": "current", "required": True},
             {"field": "seniority", "op": "in", "value": ["Senior"], "temporal": "current", "required": False},
             {"field": "location", "op": "match", "value": ["berlin"], "required": True},
         ],
         "text_query": "backend systems, APIs, distributed services",
     }),
-    ("marketing directors at stripe", {
-        "target": "person",
-        "constraints": [
-            {"field": "employer", "op": "in", "value": ["Stripe"], "temporal": "current", "required": True},
-            {"field": "function", "op": "in", "value": ["Marketing"], "temporal": "current", "required": True},
-            {"field": "seniority", "op": "in", "value": ["Director"], "temporal": "current", "required": True},
-        ],
-        "text_query": None,
-    }),
     ("people who worked at openai and have since left to found startups", {
         "target": "person",
         "constraints": [
             {"field": "employer", "op": "in", "value": ["OpenAI"], "temporal": "former", "required": True},
-            {"field": "title", "op": "match", "value": ["founder", "co-founder"], "temporal": "current", "required": True},
+            {"field": "title", "op": "match", "value": ["founder"], "temporal": "current", "required": True},
         ],
         "text_query": None,
     }),
     ("head of AI at companies similar to pitchbook", {
         "target": "person",
         "constraints": [
-            {"field": "title", "op": "match", "value": ["head of ai", "head of machine learning", "vp ai"],
-             "temporal": "current", "required": True},
+            {"field": "title", "op": "match", "value": ["head of AI"], "temporal": "current", "required": True},
+            {"field": "seniority", "op": "in", "value": ["Head", "President/Vice President", "C-Level"],
+             "temporal": "current", "required": False},
             {"field": "similar_company", "op": "similar",
              "value": {"name": "PitchBook", "description": "financial data and research on private capital markets"},
              "temporal": "current", "required": True},
+        ],
+        "text_query": None,
+    }),
+    ("sales leaders at salesforce", {
+        "target": "person",
+        "constraints": [
+            {"field": "employer", "op": "in", "value": ["Salesforce"], "temporal": "current", "required": True},
+            {"field": "title", "op": "match", "value": ["sales leader"], "temporal": "current", "required": True},
+            {"field": "seniority", "op": "in", "value": ["Director", "Head", "President/Vice President", "C-Level"],
+             "temporal": "current", "required": False},
+            {"field": "function", "op": "in", "value": ["Sales"], "temporal": "current", "required": False},
         ],
         "text_query": None,
     }),

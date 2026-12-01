@@ -9,7 +9,7 @@ up: ## Start Neo4j + API in Docker (ingests on first run), then wait until the A
 	@mkdir -p .secrets var && touch .secrets/no_key
 	@[ "$(KEY_FILE)" != ".secrets/no_key" ] || echo "No OpenRouter key at $(OPENROUTER_KEY_FILE): LLM parser disabled, rules only"
 	OPENROUTER_KEY_FILE=$(KEY_FILE) docker compose up -d --build
-	@echo "Waiting for the API (first run builds the indexes and downloads the embedding model)..."
+	@echo "Waiting for the API (first run embeds the corpus and builds the indexes)..."
 	@until curl -sf localhost:8000/health >/dev/null; do sleep 3; done
 	@echo "Ready: curl 'localhost:8000/search?q=people+that+work+at+google'"
 

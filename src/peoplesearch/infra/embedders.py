@@ -14,6 +14,8 @@ from typing import Sequence
 
 import numpy as np
 
+from peoplesearch.infra.disk_cache import DiskCache, cache_key
+
 
 def _normalise(v: np.ndarray) -> np.ndarray:
     v = np.asarray(v, dtype=np.float32)
@@ -32,7 +34,8 @@ class OpenAIEmbedder:
     CPU. Queries cost one network round trip (~100-300 ms), which the pipeline overlaps with parsing.
     """
 
-    def __init__(self, model: str, base_url: str, api_key: str, concurrency: int = 8, request_batch: int = 256):
+    def __init__(self, model: str, base_url: str, api_key: str, concurrency: int = 8, request_batch: int = 256,
+                 disk_cache: DiskCache | None = None):
         from openai import OpenAI
 
         self.client = OpenAI(base_url=base_url, api_key=api_key, timeout=30.0, max_retries=3)
@@ -44,6 +47,7 @@ class OpenAIEmbedder:
         self._queries: OrderedDict[str, Future] = OrderedDict()
         self._lock = threading.Lock()
         self._pool = ThreadPoolExecutor(4)
+        self._disk = disk_cache  # survives restarts: a query text is embedded at most once, ever
         self.dim = len(self.embed_query("probe"))
 
     def _create(self, texts: list[str]) -> list[list[float]]:
@@ -72,12 +76,21 @@ class OpenAIEmbedder:
                     del self._queries[key]
             raise
 
+    def _embed_one(self, text: str) -> np.ndarray:
+        key = cache_key(self.model, text)
+        if self._disk is not None and (hit := self._disk.get(key)) is not None:
+            return np.frombuffer(hit, dtype=np.float32)
+        vector = _normalise(np.array(self._create([text])[0]))
+        if self._disk is not None:
+            self._disk.put(key, vector.tobytes())
+        return vector
+
     def _query_future(self, text: str) -> Future:
         text = _query_key(text)
         with self._lock:
             future = self._queries.get(text)
             if future is None:
-                future = self._pool.submit(lambda: _normalise(np.array(self._create([text])[0])))
+                future = self._pool.submit(self._embed_one, text)
                 self._queries[text] = future
                 if len(self._queries) > 4096:
                     self._queries.popitem(last=False)
@@ -91,4 +104,5 @@ def make_embedder(settings) -> OpenAIEmbedder:
     if not key:
         raise RuntimeError("embeddings need an API key: PS_EMBED_API_KEY_FILE, or the LLM key file")
     return OpenAIEmbedder(settings.embed_model, settings.resolved_embed_base_url(), key,
-                          settings.embed_concurrency, settings.embed_request_batch)
+                          settings.embed_concurrency, settings.embed_request_batch,
+                          disk_cache=DiskCache(settings.api_cache_path, "query_embeddings"))

@@ -98,6 +98,16 @@ def test_validate_plan_drops_invalid_llm_output():
     assert "made_up" not in f and plan.notes
 
 
+def test_role_routes_to_text_scoped_to_its_temporal():
+    plan = QueryPlan(query="q", constraints=[
+        Constraint(field="employer", op=Op.IN, value=["Salesforce"], temporal=Temporal.CURRENT),
+        Constraint(field="title", op=Op.MATCH, value=["sales leader"], temporal=Temporal.CURRENT),
+    ])
+    ex = route(plan, CATALOG)
+    assert ex.route == "graph→text" and ex.text_query == "sales leader" and ex.text_temporal == "current"
+    assert [c.field for c in ex.graph] == ["employer"]
+
+
 def test_routing_labels():
     plan = QueryPlan(query="q", constraints=[
         Constraint(field="employer", op=Op.IN, value=["Spotify"]),
@@ -117,9 +127,9 @@ def test_fusion_graph_filters_text_reorders():
 
 def test_cypher_same_job_and_former():
     cs = [Constraint(field="employer", op=Op.IN, value=["OpenAI"], resolved=["2"], temporal=Temporal.FORMER),
-          Constraint(field="title", op=Op.MATCH, value=["engineer"], temporal=Temporal.ANY)]
+          Constraint(field="seniority", op=Op.IN, value=["Director"], temporal=Temporal.ANY)]
     cypher, params, groups = compile_person_query(cs, 10)
-    assert len(groups) == 1  # title joins the employer's job rather than any job
+    assert len(groups) == 1  # seniority joins the employer's job rather than any job
     assert "NOT EXISTS" in cypher and ["2"] in params.values()
 
 
@@ -166,9 +176,18 @@ def test_llm_plan_values_are_mapped_onto_closed_vocabularies():
     ]}
     plan = validate_plan(raw, "q", domain, "person", parser="llm")
     seniority, function = plan.constraints
-    assert seniority.value == ["Director", "President/Vice President", "C-Level"]
+    assert seniority.value == ["Director", "President/Vice President", "Vice President", "C-Level"]
     assert function.value == ["Sales"]
     assert any("wizard" in n for n in plan.notes)
+
+
+def test_role_search_stays_on_the_matched_employer():
+    from peoplesearch.domain.people.text_filters import scoped_text_filter
+
+    at_x = Constraint(field="employer", op=Op.IN, value=["X"], resolved=["1", "n:x"], temporal=Temporal.CURRENT)
+    assert scoped_text_filter("person", "current", [at_x]) == "company_key IN ('1', 'n:x')"
+    assert scoped_text_filter("person", "former", [at_x]) is None  # different job
+    assert scoped_text_filter("person", None, [at_x]) is None
 
 
 def test_strict_filter_on_sparse_field_is_explained():
@@ -184,3 +203,52 @@ def test_strict_filter_on_sparse_field_is_explained():
     ])
     assert pipeline._coverage_notes(plan) == [
         "revenue is known for 59% of company records; those without a value were excluded."]
+
+
+def test_query_embeddings_persist_across_instances(tmp_path):
+    from peoplesearch.infra.disk_cache import DiskCache
+    from peoplesearch.infra.embedders import OpenAIEmbedder
+
+    calls = []
+
+    class Fake(OpenAIEmbedder):
+        def __init__(self, disk):
+            import threading
+            from collections import OrderedDict
+            from concurrent.futures import ThreadPoolExecutor
+            self.model, self._disk = "m", disk
+            self._queries, self._lock, self._pool = OrderedDict(), threading.Lock(), ThreadPoolExecutor(1)
+
+        def _create(self, texts):
+            calls.append(texts)
+            return [[3.0, 4.0]]
+
+    path = tmp_path / "c.sqlite"
+    first = Fake(DiskCache(path, "q")).embed_query("Sales  Leaders")
+    second = Fake(DiskCache(path, "q")).embed_query("sales leaders")  # a fresh process, in effect
+    assert len(calls) == 1 and first.tolist() == second.tolist() == [0.6000000238418579, 0.800000011920929]
+
+
+def test_llm_replies_persist_across_instances(tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+
+    from peoplesearch.core.parsing import LLMParser
+    from peoplesearch.domain.people.catalog import CATALOG
+    from peoplesearch.infra.disk_cache import DiskCache
+
+    calls = []
+
+    class Completions:
+        async def create(self, **kw):
+            calls.append(kw)
+            msg = SimpleNamespace(content='{"target": "person", "constraints": [], "text_query": "x"}')
+            return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=Completions()))
+    domain = SimpleNamespace(catalog=CATALOG, entities={"person": SimpleNamespace(name="person", description="p")},
+                             default_target="person", llm_guidance="", llm_examples=[])
+    path = tmp_path / "c.sqlite"
+    for _ in range(2):  # two "server processes"
+        plan = asyncio.run(LLMParser(domain, client, "m", disk_cache=DiskCache(path, "p")).parse("q"))
+    assert len(calls) == 1 and plan.text_query == "x"
