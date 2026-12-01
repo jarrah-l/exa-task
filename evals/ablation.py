@@ -33,6 +33,7 @@ from pathlib import Path
 from statistics import quantiles
 
 from metrics import mean_or_none
+from splits import assign_splits
 from run_eval import DEFAULT_QRELS, load_judgments, load_jsonl, score_query
 from searchers import HttpSearcher, timed_search
 
@@ -271,10 +272,14 @@ def main():
     parser.add_argument("--param", action="append", default=[], metavar="KEY=VALUE",
                         help="extra query parameter sent on every search, e.g. verify=true (repeatable)")
     parser.add_argument("--templates", nargs="+", help="only queries with these templates (plus any --queries)")
+    parser.add_argument("--split", choices=["train", "heldout", "all"], default="all",
+                        help="diagnose on train, report heldout (see splits.py)")
     parser.add_argument("--queries", nargs="+", help="only these query texts (plus any --templates)")
     args = parser.parse_args()
 
-    queries = [(q, Path(path).stem) for path in args.sets for q in load_jsonl(path)]
+    queries = [(q, Path(path).stem) for path in args.sets for q in assign_splits(load_jsonl(path))]
+    if args.split != "all":
+        queries = [(q, s) for q, s in queries if q["split"] == args.split]
     if args.templates or args.queries:
         queries = [(q, s) for q, s in queries
                    if q.get("template") in (args.templates or ()) or q["query"] in (args.queries or ())]
