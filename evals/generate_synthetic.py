@@ -24,7 +24,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from corpus import Company, Person, load_companies, load_people, matches_any
+from corpus import Company, Person, load_companies, load_people, matches_any, person_aliases
 
 # Role families: what someone typing the phrase plausibly means, matched against current titles.
 # These are the main source of label noise in the synthetic set, so keep them conservative.
@@ -408,6 +408,12 @@ def main():
     with open(out, "w") as f:
         for q in g.queries:
             f.write(json.dumps(q) + "\n")
+
+    # The scorer maps duplicate person ids returned by the service onto the canonical ids used here.
+    aliases = person_aliases(args.people)
+    with open(out.parent / "person_aliases.json", "w") as f:
+        json.dump(aliases, f, indent=0, sort_keys=True)
+    print(f"wrote {len(aliases)} duplicate person ids to {out.parent / 'person_aliases.json'}")
 
     by_template = Counter(q["template"] for q in g.queries)
     by_type = Counter(q["entity_type"] for q in g.queries)

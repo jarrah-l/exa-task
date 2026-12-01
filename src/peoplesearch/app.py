@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 
 from peoplesearch.config import Settings
+from peoplesearch.core.backends import Backends
 from peoplesearch.core.executor import Executor
 from peoplesearch.core.parsing import LLMParser, SpeculativeParser
 from peoplesearch.core.pipeline import SearchPipeline
@@ -48,4 +49,4 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
     domain = build_domain(neo4j, text, settings.index_dir)
     parser = SpeculativeParser(domain.rule_parser, make_llm_parser(settings, domain), settings.llm_deadline_ms)
     executor = Executor(domain, max_graph_candidates=settings.max_graph_candidates)
-    return SearchPipeline(domain, parser, executor)
+    return SearchPipeline(domain, parser, executor, Backends.parse(settings.backends))

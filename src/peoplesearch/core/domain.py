@@ -40,9 +40,6 @@ class Domain:
     # Prompt material for the LLM parser: free-form guidance plus (query, plan-json) examples.
     llm_guidance: str = ""
     llm_examples: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
-    # For closed-vocabulary fields: lower-cased words a parser may emit -> the allowed values they mean
-    # (e.g. seniority "vp" -> "President/Vice President"). Values matching neither are dropped.
-    value_aliases: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
 
     def entity(self, name: str | None) -> EntitySpec:
         return self.entities.get(name or self.default_target) or self.entities[self.default_target]

@@ -153,8 +153,16 @@ def load_corpus(data_dir: Path) -> Corpus:
         row = _company_from_record(c)
         corpus.companies[row["key"]] = row
 
+    # The corpus has some profiles under several person ids with identical content. Keep the first id
+    # and record the others on it, so results never show the same person twice but ids still resolve.
+    first_id_for_url: dict[str, dict] = {}
+
     for p in iter_jsonl(data_dir, "people"):
         pid = str(p["id"])
+        url = (p.get("linkedin_url") or "").strip().rstrip("/").lower()
+        if url and url in first_id_for_url:
+            first_id_for_url[url]["duplicate_ids"].append(pid)
+            continue
         exp = sorted(p.get("experience") or [], key=lambda e: _int(e.get("order_in_profile")) or 99)
         current = next((e for e in exp if e.get("active_experience") in (1, "1")), None)
 
@@ -223,9 +231,12 @@ def load_corpus(data_dir: Path) -> Corpus:
             "location": p.get("location_full"),
             "location_norm": location_tags(p.get("location_full"), *(p.get("location_regions") or [])),
             "linkedin_url": p.get("linkedin_url"),
+            "duplicate_ids": [],
             "total_months": _int(p.get("total_experience_duration_months")),
             "prior": _prior(p, len(exp)),
         })
+        if url:
+            first_id_for_url[url] = corpus.people[-1]
         current_line = f" Currently {title} at {company_name}." if title and company_name else ""
         corpus.person_chunks.append({
             "chunk_id": f"{pid}:profile",

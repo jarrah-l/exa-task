@@ -13,7 +13,7 @@ import logging
 from collections import OrderedDict
 from typing import Any
 
-from .catalog import FieldCatalog
+from .catalog import FieldCatalog, FieldSpec
 from .domain import Domain
 from .interfaces import QueryParser
 from .plan import Constraint, Op, QueryPlan, Temporal
@@ -71,14 +71,17 @@ def _coerce_value(op: Op, value: Any) -> Any:
     return value
 
 
-def _snap(values: list[str], allowed: tuple[str, ...], aliases: dict[str, tuple[str, ...]]) -> list[str]:
-    """Map parser output onto a closed vocabulary: exact (case-insensitive) values, then aliases."""
-    by_lower = {a.lower(): a for a in allowed}
-    out: list[str] = []
+def _canonical_values(spec: FieldSpec, values: list[str]) -> tuple[list[str], list[str]]:
+    """Map values onto the field's closed vocabulary (case-insensitive, then aliases)."""
+    by_lower = {v.lower(): v for v in spec.allowed_values or ()}
+    out, unknown = [], []
     for v in values:
-        key = v.strip().lower()
-        out.extend([by_lower[key]] if key in by_lower else [a for a in aliases.get(key, ()) if a in allowed])
-    return list(dict.fromkeys(out))
+        key = v.lower().strip()
+        matches = (by_lower[key],) if key in by_lower else spec.value_aliases.get(key, ())
+        if not matches:
+            unknown.append(v)
+        out.extend(m for m in matches if m not in out)
+    return out, unknown
 
 
 def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str | None, parser: str) -> QueryPlan:
@@ -100,9 +103,9 @@ def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str |
             temporal = Temporal(c.get("temporal") or "any") if spec.temporal else Temporal.ANY
             value = _coerce_value(op, c.get("value"))
             if spec.allowed_values and isinstance(value, list):
-                value = _snap(value, spec.allowed_values, domain.value_aliases.get(spec.name, {}))
-                if not value:
-                    plan.notes.append(f"no allowed {spec.name} value in {c.get('value')!r}; ignored")
+                value, unknown = _canonical_values(spec, value)
+                if unknown:
+                    plan.notes.append(f"ignored unknown {spec.name} values {unknown}")
             if value in ([], None, {}):
                 continue
             plan.constraints.append(

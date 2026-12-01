@@ -27,6 +27,11 @@ MANIFEST = "manifest.json"
 INGEST_VERSION = "2"  # 2: person chunks carry is_current
 
 
+# Bump when ingest changes what it writes (records, graph schema, chunking), so `ingest --if-needed`
+# rebuilds. Re-embedding is cheap after a bump because unchanged texts come from the embedding cache.
+INGEST_VERSION = 2
+
+
 def input_fingerprint(data_dir: Path, embedder_id: str) -> str:
     h = hashlib.sha256(f"{INGEST_VERSION}:{embedder_id}".encode())
     for f in sorted(list(data_dir.glob("*.jsonl")) + list(data_dir.glob("*.zip"))):
