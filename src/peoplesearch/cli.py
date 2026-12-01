@@ -34,7 +34,7 @@ def main() -> None:
 
         neo4j, text = make_stores(settings)
         neo4j.wait_until_ready()
-        fp = input_fingerprint(settings.data_dir, f"{settings.embedder}:{settings.embed_model}")
+        fp = input_fingerprint(settings.data_dir, f"openai:{settings.embed_model}")
         if args.if_needed and is_current(settings.index_dir, fp, neo4j):
             logging.info("index is up to date; skipping ingest")
             return

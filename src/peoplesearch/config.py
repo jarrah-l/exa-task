@@ -20,7 +20,6 @@ class Settings(BaseSettings):
     neo4j_password: str = "peoplesearch"
 
     # --- embeddings -------------------------------------------------------
-    embedder: str = "openai"  # the only embedder: OpenAI text-embedding-3-small over an OpenAI-compatible API
     # Via OpenRouter use the "openai/" prefix; against api.openai.com use plain "text-embedding-3-small".
     embed_model: str = "openai/text-embedding-3-small"
     # Embeddings endpoint and key; unset means "same as the LLM parser" (OpenRouter + its key).

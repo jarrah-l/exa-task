@@ -1,6 +1,9 @@
-"""Embeddings: OpenAI text-embedding-3-small (directly or via OpenRouter). Vectors are L2-normalised float32,
-so dot product == cosine. There is deliberately no local/offline embedder: every embedding in the system
-(ingest, queries, evals) comes from the same model."""
+"""Embeddings via OpenAI text-embedding-3-small (direct or through OpenRouter).
+
+Vectors are L2-normalised float32, so dot product == cosine. Other backends can implement the
+``core.interfaces.Embedder`` protocol; this is the only one shipped, so every index and every reported
+number uses the same model.
+"""
 
 from __future__ import annotations
 
@@ -84,10 +87,8 @@ class OpenAIEmbedder:
 
 
 def make_embedder(settings) -> OpenAIEmbedder:
-    if settings.embedder != "openai":
-        raise ValueError(f"unknown embedder {settings.embedder!r}: only 'openai' is supported")
     key = settings.resolved_embed_key()
     if not key:
-        raise RuntimeError("embeddings need an API key (PS_EMBED_API_KEY_FILE or the LLM key)")
+        raise RuntimeError("embeddings need an API key: PS_EMBED_API_KEY_FILE, or the LLM key file")
     return OpenAIEmbedder(settings.embed_model, settings.resolved_embed_base_url(), key,
                           settings.embed_concurrency, settings.embed_request_batch)
