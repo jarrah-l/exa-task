@@ -33,6 +33,13 @@ EXAMPLES = 4
 MAX_VALUE_CHARS = 60
 
 URL_RE = re.compile(r"^(https?://|www\.)", re.IGNORECASE)
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}|^[A-Z][a-z]{2,8} \d{4}$")
+
+# The compact profile, sent to the LLM, keeps only fields that can plausibly anchor a search
+# constraint: reasonably filled, not dates or ids, not bookkeeping counters.
+COMPACT_MIN_FILL = 0.03
+COMPACT_TOP_VALUES = 6
+COMPACT_LINE_CHARS = 170
 NUMBER_RE = re.compile(r"^-?\d+(\.\d+)?$")
 
 
@@ -72,6 +79,16 @@ class FieldStats:
             self.values[text] += 1
         else:
             self.overflow = True
+
+    def looks_like_bookkeeping(self) -> bool:
+        """Dates, timestamps and ids: they can't decide a search constraint on their own."""
+        if not self.values:
+            return False
+        top = [v for v, _ in self.values.most_common(EXAMPLES)]
+        if all(DATE_RE.match(v) for v in top):
+            return True
+        unique_share = len(self.values) / max(sum(self.values.values()), 1)
+        return all(NUMBER_RE.match(v) and len(v) >= 6 for v in top) and unique_share > 0.3
 
     def sketch(self) -> str:
         parts = []
@@ -147,17 +164,28 @@ def _is_flat_list(value) -> bool:
     return isinstance(value, list) and all(not isinstance(v, (dict, list)) for v in value)
 
 
-def render(name: str, path: str | Path) -> str:
+def render(name: str, path: str | Path, compact: bool = False) -> str:
     n, stats, items = profile(path)
+    global TOP_VALUES
+    top_values, TOP_VALUES = TOP_VALUES, (COMPACT_TOP_VALUES if compact else TOP_VALUES)
+    try:
+        return _render(name, n, stats, items, compact)
+    finally:
+        TOP_VALUES = top_values
+
+
+def _render(name, n, stats, items, compact) -> str:
     lines = [f"## {name} records ({n:,})", ""]
     for key in sorted(stats, key=lambda k: (k.split(".")[0], "." in k, k)):
         s = stats[key]
         parent = key.split(".")[0]
         base = items[parent] if "." in key else n
-        if s.filled < MIN_FILL * base:
+        if s.filled < (COMPACT_MIN_FILL if compact else MIN_FILL) * base:
             continue  # (almost) never filled: unlisted fields are treated as absent
+        if compact and (s.looks_like_bookkeeping() or s.subkeys):
+            continue
         sketch = s.sketch()
-        if sketch == "URLs":
+        if sketch.endswith("URLs"):
             continue  # links can't satisfy a search constraint
         if "." in key:
             share = f"{100 * s.filled / base:.0f}% of {base:,} items"
@@ -166,7 +194,8 @@ def render(name: str, path: str | Path) -> str:
             share = f"{100 * s.filled / n:.1f}% of records"
             label = key
         line = f"- {label} [{share}]: {sketch}".rstrip(": ")
-        lines.append(line if len(line) <= MAX_LINE_CHARS else line[:MAX_LINE_CHARS - 1] + "…")
+        limit = COMPACT_LINE_CHARS if compact else MAX_LINE_CHARS
+        lines.append(line if len(line) <= limit else line[:limit - 1] + "…")
     return "\n".join(lines)
 
 
@@ -175,6 +204,7 @@ def main():
     parser.add_argument("--corpus", nargs="+", required=True, metavar="NAME=PATH",
                         help="one entry per entity type, e.g. person=people.jsonl company=companies.jsonl")
     parser.add_argument("--out", required=True)
+    parser.add_argument("--compact", action="store_true", help="the short version sent to the LLM")
     args = parser.parse_args()
 
     sections = ["# Corpus capability profile",
@@ -185,7 +215,7 @@ def main():
                 ""]
     for spec in args.corpus:
         name, _, path = spec.partition("=")
-        sections.append(render(name, path))
+        sections.append(render(name, path, args.compact))
         sections.append("")
     Path(args.out).write_text("\n".join(sections))
     print(f"wrote {args.out} ({len(sections[-2]):,} chars in the last section)")

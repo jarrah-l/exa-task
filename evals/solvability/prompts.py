@@ -1,147 +1,118 @@
 """Prompts for make_solvable.py.
 
 They describe the dataset only through the generated capability profile, so they hold no facts
-about this particular corpus. The worked examples in brackets are illustrations of the rules, not
-data.
+about this particular corpus. The bracketed examples illustrate the rules; they aren't data.
+
+QUERY_TYPES is the one eval-specific list: the query styles the benchmark must keep enough of,
+so the report can show coverage. Edit it freely; nothing else depends on its contents.
 """
 
-ASSESS = """You curate a benchmark of search requests for a search engine over one fixed dataset.
-A request belongs in the benchmark only if records in this dataset can satisfy it, judged only from
-what the records contain (not from outside knowledge about the people or companies).
+QUERY_TYPES = {
+    "category_concept": "a kind of company or field named as a concept, including short ones (ai, fintech, crypto, climate tech)",
+    "vague_qualifier": "a fuzzy qualifier (experienced, senior, leaders, large, top)",
+    "role_level": "a role combined with a level or seniority (experienced devs, VP of sales)",
+    "named_entity": "a named employer, school or former employer",
+    "structured_filter": "a numeric or categorical filter (size band, founding year, revenue, funding, location)",
+}
 
-What the dataset contains, generated from the records:
+_RULES = """Rules for the criteria:
+- Hard criteria only: conditions a result must meet. Leave out output or format instructions
+  ("include their title", "extract ...") and soft preferences ("prioritise ...").
+- Plain language about the {entity}, the way a person reading a profile would check them
+  ("currently works as an attorney", "has worked at JPMorgan Chase"), never field names or code.
+- One condition each; alternatives ("A or B") stay inside one criterion. Don't add conditions the
+  request didn't ask for, and don't list synonyms: the reader knows "head of data" covers "Head of
+  Data Science".
+
+Checks: for a criterion that hinges on a literal value a record must contain (a place, a named
+company or school, a category value, a number range), add checks that code will run over the raw
+records: {{"criterion": <index from 0>, "field": "<field path from the profile>", "any_of": ["<substring>", ...]}}
+or {{"criterion": <i>, "field": "<field path>", "min": <number or null>, "max": <number or null>}}.
+Substring matching ignores case, so give the short distinctive form ("JPMorgan", "Texas", "Naval Academy").
+Several checks on one criterion must all hold; a record passes the request if it passes every
+checked criterion. Skip checks for fuzzy criteria (roles, seniority, loosely described industries):
+a reader judges those."""
+
+CLASSIFY = """You curate a benchmark of search requests for a search engine over one fixed dataset of
+{entity} records. A request belongs in the benchmark only if records in this dataset can satisfy it,
+judged only from what the records contain.
+
+What the {entity} records contain, generated from the data:
 <profile>
 {profile}
 </profile>
 
-Request (the user wants {entity} records): {query}
-{given}{feedback}
-Work through these steps.
+For each numbered request below:
+1. Split it into hard criteria and classify each against the profile:
+   supported     a field or the record text can show it, and the values it needs can occur here.
+   value_absent  the field exists but never takes the value needed (a place, a range the profile
+                 shows it never has). Check the field the constraint really applies to: an employer
+                 in someone's work history is described by that history's fields.
+   field_absent  nothing in the records can show it (news, current hiring, customers, web
+                 mentions, if the profile has no field for them).
+2. Choose an action:
+   keep     every criterion is supported. Return the original text unchanged.
+   rewrite  a small edit makes it answerable with the same subject and use case. Prefer: swap an
+            unavailable value for the closest value the same field takes; turn it into a related
+            supported constraint ("based in X" into "previously worked in X" when past positions
+            carry locations); drop a secondary constraint the data can't show. Keep the original's
+            wording, voice and format everywhere else: a short ask stays short, a "Find all ...
+            matching: a; b" request keeps that form.
+   drop     the core subject can't be answered from this data.
+3. Tag its query types (any that apply): {types}
 
-1. Split the request into its hard constraints: the conditions a result must meet. Leave out output
-   or format instructions ("include their title", "extract ...") and soft preferences ("prioritise ...").
-2. Classify each constraint using the profile:
-   supported     a field or the record text (titles, descriptions, industries, keywords) can show it,
-                 and the values it needs can occur in this data.
-   value_absent  the field exists, but the value needed can't occur here (for example a place, or a
-                 range, that the profile shows the field never takes).
-                 Check the field the constraint really applies to: an employer in someone's work
-                 history is described by that history's fields, which can differ from the
-                 dataset's own records of the same kind.
-   field_absent  nothing in the records can show it (for example news, current hiring, customers or
-                 web mentions, if the profile has no field for them).
-3. Choose an action.
-   keep     every constraint is supported.
-   rewrite  some constraint isn't, but a small edit gives a realistic request with the same subject
-            and use case that this data can answer. Prefer, in this order:
-              a. swap the unavailable value for the closest value the same field does take;
-              b. turn it into a related constraint the data supports (for example "based in X" into
-                 "previously worked in X", if past positions carry their own locations);
-              c. drop a secondary constraint the data can't show.
-            Never drop or change the core subject (the role, the kind of company or person sought).
-   drop     the core of the request can't be answered from this data, or answering it would need a
-            change big enough that it is no longer the same request.
-4. For keep or rewrite, give the final request text and its hard criteria.
-   - Keep the original's voice and format. A short ask stays a short ask. A "Find all ... matching:
-     a; b" request keeps that form, with its criteria joined by "; ". For keep, return the original
-     text unchanged.
-   - Criteria: short, self-contained, one condition each, alternatives ("A or B") kept inside one
-     criterion, each decidable from a single record. Write them in plain language about the
-     {entity}, the way a person reading a profile would check them ("currently works as an attorney",
-     "has worked at JPMorgan Chase"), never as field names, code or comparisons on raw fields. A
-     reader judges them from a readable summary of the record, not from its raw fields.
-   - Don't add conditions the original didn't ask for, and don't spell out every synonym: the reader
-     understands that "head of data" covers "Head of Data Science".
-   - fields_used: the profile field names the criteria rely on (for reviewers only).
-5. probe_terms: 3 to 8 short phrases (titles, industries, skills, names, synonyms) likely to appear
-   word for word in matching records, for a keyword search that looks for candidates.
+{rules}
+
+Requests:
+{requests}
 
 Reply with JSON only:
-{{"constraints": [{{"text": "...", "status": "supported|value_absent|field_absent", "note": "..."}}],
-  "action": "keep|rewrite|drop",
-  "query": "final request text, or empty for drop",
-  "criteria": ["..."],
-  "fields_used": ["..."],
-  "probe_terms": ["..."],
-  "reason": "one sentence a reviewer can check: what was unsupported and what you did about it"}}"""
+{{"results": [{{"n": <request number>, "statuses": ["supported|value_absent|field_absent", ...],
+  "action": "keep|rewrite|drop", "query": "final text, empty for drop", "criteria": ["..."],
+  "checks": [...], "types": ["..."], "reason": "one sentence: what was unsupported and what you did"}}]}}"""
 
-GIVEN_CRITERIA = "Criteria supplied with the request: {criteria}\n"
+FIX = """You curate a benchmark of search requests over one fixed dataset of {entity} records.
+Code ran each request's checks over every record, and no record passed all of them, so the
+requests can't stand as written.
 
-RETRY_FEEDBACK = """
-An earlier version was tested against the data and nothing matched:
-  request: {query}
-  criteria: {criteria}
-A search found no record meeting all criteria among the {n} most likely candidates.
-How often each criterion failed on the closest candidates: {misses}
-The closest candidates found:
-{near}
+What the {entity} records contain, generated from the data:
+<profile>
+{profile}
+</profile>
 
-The combination is probably too rare in this dataset. Revise the request so the data can satisfy
-it, keeping its subject and use case: relax or remove the most restrictive secondary constraint
-(widen a range, broaden a category to its parent, accept past as well as current, drop a minor
-qualifier). Adding synonyms rarely helps, because the reader already accepts them. Choose drop if
-the subject itself is what's missing.
-"""
+For each request you get its criteria, its checks, and how many records passed each checked
+criterion on its own. A criterion with 0 passes either names a value the data doesn't have, or
+its check uses the wrong field or spelling: fix the check if so. If every criterion passes alone
+but not together, the combination is too rare: relax or remove the most restrictive secondary
+constraint (widen a range, broaden to the parent category, accept past as well as current, drop a
+minor qualifier), keeping the subject, use case and as much of the original wording as possible.
+Choose drop if the subject itself is what's missing.
 
-REPLACE = """You write benchmark search requests for a search engine over one fixed dataset of
-{entity} records.
+{rules}
 
-A request from the benchmark had to be removed because this data can't answer it:
-  removed request: {query}
-  why: {reason}
-  metadata: {metadata}
-
-Here are {n} records from the dataset:
-{cards}
-
-Write one new request that a real user of this search engine might send, which at least one of the
-records above satisfies. It should:
-- serve the same use case and audience as the removed request, and match its style, format and
-  length (a short ask stays short; a "Find all ... matching: a; b" request keeps that form);
-- be a general search for a kind of {entity} (role, background, industry, size, history ...),
-  that several records in a dataset like this would plausibly match, never a lookup of one record
-  by name or by details only one record has;
-- stay as close to the removed request's topic as the records allow;
-- only include a location if the removed request had one, and rely only on what records like
-  these contain.
-
-Then give its hard criteria (short, self-contained, one condition each, decidable from a single
-record, in plain language about the {entity}, never as field names or code), the field names they
-rely on (for reviewers only), and 3 to 8 probe_terms: short phrases likely to appear word
-for word in matching records.
+Requests:
+{requests}
 
 Reply with JSON only:
-{{"query": "...", "criteria": ["..."], "fields_used": ["..."], "probe_terms": ["..."],
-  "seed": <number of the record that satisfies it>, "reason": "one sentence"}}"""
+{{"results": [{{"n": <request number>, "action": "rewrite|drop", "query": "...", "criteria": ["..."],
+  "checks": [...], "types": ["..."], "reason": "one sentence"}}]}}"""
 
-SCREEN = """You screen candidate records for a search engine over a fixed dataset. Judge only from each record.
+REPLACE = """You write benchmark search requests for a search engine over one fixed dataset of {entity}
+records. Some requests had to be removed because the data can't answer them. For each removed
+request below, write one replacement that:
+- serves the same use case and audience, in the same style, format and length (a short ask stays
+  short; a "Find all ... matching: a; b" request keeps that form), and stays as close to its topic
+  as the example records allow;
+- at least one of its example records satisfies, while being a general search for a kind of
+  {entity} that several records would plausibly match, never a lookup of one record;
+- only includes a location if the removed request had one.
 
-For every numbered {entity} below, decide:
-  yes    clearly meets all the criteria
-  maybe  might meet them: the record is ambiguous or incomplete
-  no     clearly fails at least one criterion
+Tag its query types (any that apply): {types}
 
-Candidates:
-{cards}
+{rules}
 
-Search request: {query}
-Criteria:
-{criteria}
+{requests}
 
-Reply with JSON listing only the numbers that are yes or maybe: {{"yes": [..], "maybe": [..]}}"""
-
-CONFIRM = """You are checking whether one record satisfies a search request over a fixed dataset.
-The record is the ground truth: judge only from what it says. For each criterion decide:
-  met      the record states it or clearly implies it
-  not_met  the record contradicts it
-  unknown  the record doesn't say enough either way
-
-Search request: {query}
-
-Criteria:
-{criteria}
-
-Record:
-{card}
-
-Reply with JSON: {{"criteria": [{{"criterion": "...", "verdict": "met|not_met|unknown", "evidence": "short quote"}}]}}"""
+Reply with JSON only:
+{{"results": [{{"n": <request number>, "query": "...", "criteria": ["..."], "checks": [...],
+  "types": ["..."], "seed": <number of the example record that satisfies it>, "reason": "one sentence"}}]}}"""
