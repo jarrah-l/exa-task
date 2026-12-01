@@ -17,6 +17,7 @@ from peoplesearch.infra.lance_store import LanceTextStore
 from peoplesearch.infra.neo4j_client import Neo4jClient
 
 from ..catalog import COMPANY_COLLECTION, PERSON_COLLECTION
+from .. import coverage
 from ..gazetteer import Gazetteer
 from ..graph import PeopleGraph
 from .records import load_corpus
@@ -68,6 +69,7 @@ def run_ingest(data_dir: Path, index_dir: Path, neo4j: Neo4jClient, text: LanceT
         stats["graph"] = graph_job.result()
         log.info("graph loaded: %s", stats["graph"])
     Gazetteer.build(corpus).save(index_dir / "gazetteer.json")
+    coverage.save(coverage.compute(corpus), index_dir)
 
     stats["seconds"] = round(time.perf_counter() - t0, 1)
     (index_dir / MANIFEST).write_text(json.dumps({"fingerprint": fingerprint, **stats}, indent=2))

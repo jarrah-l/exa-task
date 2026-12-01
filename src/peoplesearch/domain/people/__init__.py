@@ -8,6 +8,7 @@ from peoplesearch.core.domain import Domain
 from peoplesearch.core.interfaces import TextStore
 from peoplesearch.infra.neo4j_client import Neo4jClient
 
+from . import coverage
 from .catalog import CATALOG, ENTITIES, PERSON
 from .gazetteer import Gazetteer
 from .graph import PeopleGraph
@@ -33,4 +34,5 @@ def build_domain(neo4j: Neo4jClient, text: TextStore, index_dir: Path) -> Domain
         llm_guidance=GUIDANCE,
         llm_examples=EXAMPLES,
         scoped_text_filter=scoped_text_filter,
+        field_coverage=coverage.load(index_dir),
     )

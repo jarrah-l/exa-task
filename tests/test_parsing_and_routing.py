@@ -188,3 +188,18 @@ def test_role_search_stays_on_the_matched_employer():
     assert scoped_text_filter("person", "current", [at_x]) == "company_key IN ('1', 'n:x')"
     assert scoped_text_filter("person", "former", [at_x]) is None  # different job
     assert scoped_text_filter("person", None, [at_x]) is None
+
+
+def test_strict_filter_on_sparse_field_is_explained():
+    from types import SimpleNamespace
+
+    from peoplesearch.core.pipeline import SearchPipeline
+
+    domain = SimpleNamespace(field_coverage={("company", "revenue"): 0.59, ("company", "headcount"): 1.0})
+    pipeline = SearchPipeline(domain, parser=None, executor=None)
+    plan = QueryPlan(query="q", target="company", constraints=[
+        Constraint(field="revenue", op=Op.RANGE, value=[1e7, None]),
+        Constraint(field="headcount", op=Op.RANGE, value=[50, None]),
+    ])
+    assert pipeline._coverage_notes(plan) == [
+        "revenue is known for 59% of company records; those without a value were excluded."]

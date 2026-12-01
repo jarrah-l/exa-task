@@ -45,6 +45,9 @@ class Domain:
     # constraints, e.g. so "sales leaders at X" ranks people by their job *at X*, not a sales job
     # elsewhere. Returns None when nothing applies.
     scoped_text_filter: Callable[[str, str | None, Sequence[Constraint]], str | None] | None = None
+    # Share of each entity type with a value for a field, keyed (entity, field) and measured on the
+    # data. Lets the core explain results that strict filters on sparse fields leave out.
+    field_coverage: dict[tuple[str, str], float] = field(default_factory=dict)
 
     def entity(self, name: str | None) -> EntitySpec:
         return self.entities.get(name or self.default_target) or self.entities[self.default_target]
