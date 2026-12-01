@@ -74,6 +74,14 @@ class Embedder(Protocol):
     def embed_query(self, text: str) -> np.ndarray: ...
 
 
+class KeyValueCache(Protocol):
+    """Persistent bytes cache for results of deterministic API calls (see infra.disk_cache)."""
+
+    def get(self, key: str) -> bytes | None: ...
+
+    def put(self, key: str, value: bytes) -> None: ...
+
+
 class QueryParser(Protocol):
     name: str
 

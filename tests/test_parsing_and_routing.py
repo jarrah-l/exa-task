@@ -203,3 +203,52 @@ def test_strict_filter_on_sparse_field_is_explained():
     ])
     assert pipeline._coverage_notes(plan) == [
         "revenue is known for 59% of company records; those without a value were excluded."]
+
+
+def test_query_embeddings_persist_across_instances(tmp_path):
+    from peoplesearch.infra.disk_cache import DiskCache
+    from peoplesearch.infra.embedders import OpenAIEmbedder
+
+    calls = []
+
+    class Fake(OpenAIEmbedder):
+        def __init__(self, disk):
+            import threading
+            from collections import OrderedDict
+            from concurrent.futures import ThreadPoolExecutor
+            self.model, self._disk = "m", disk
+            self._queries, self._lock, self._pool = OrderedDict(), threading.Lock(), ThreadPoolExecutor(1)
+
+        def _create(self, texts):
+            calls.append(texts)
+            return [[3.0, 4.0]]
+
+    path = tmp_path / "c.sqlite"
+    first = Fake(DiskCache(path, "q")).embed_query("Sales  Leaders")
+    second = Fake(DiskCache(path, "q")).embed_query("sales leaders")  # a fresh process, in effect
+    assert len(calls) == 1 and first.tolist() == second.tolist() == [0.6000000238418579, 0.800000011920929]
+
+
+def test_llm_replies_persist_across_instances(tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+
+    from peoplesearch.core.parsing import LLMParser
+    from peoplesearch.domain.people.catalog import CATALOG
+    from peoplesearch.infra.disk_cache import DiskCache
+
+    calls = []
+
+    class Completions:
+        async def create(self, **kw):
+            calls.append(kw)
+            msg = SimpleNamespace(content='{"target": "person", "constraints": [], "text_query": "x"}')
+            return SimpleNamespace(choices=[SimpleNamespace(message=msg)])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=Completions()))
+    domain = SimpleNamespace(catalog=CATALOG, entities={"person": SimpleNamespace(name="person", description="p")},
+                             default_target="person", llm_guidance="", llm_examples=[])
+    path = tmp_path / "c.sqlite"
+    for _ in range(2):  # two "server processes"
+        plan = asyncio.run(LLMParser(domain, client, "m", disk_cache=DiskCache(path, "p")).parse("q"))
+    assert len(calls) == 1 and plan.text_query == "x"
