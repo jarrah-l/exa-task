@@ -43,6 +43,7 @@ def is_current(index_dir: Path, fingerprint: str, neo4j: Neo4jClient) -> bool:
 
 def run_ingest(data_dir: Path, index_dir: Path, neo4j: Neo4jClient, text: LanceTextStore, fingerprint: str) -> dict:
     t0 = time.perf_counter()
+    log.info("ingest: reading corpus from %s", data_dir)
     corpus = load_corpus(data_dir)
     log.info("corpus parsed in %.1fs", time.perf_counter() - t0)
     if not corpus.people:

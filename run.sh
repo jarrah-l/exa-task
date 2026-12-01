@@ -24,5 +24,11 @@ for f in data/*.zip data/*.jsonl; do [ -e "$f" ] && found=1; done
 mkdir -p var
 docker compose up -d --build
 echo "Waiting for the API (first run builds the indexes and downloads the embedding model)..."
-until curl -sf localhost:8000/health >/dev/null; do sleep 3; done
+# Show the latest progress line from the API container while waiting.
+last=""
+until curl -sf localhost:8000/health >/dev/null; do
+  line=$(docker compose logs --no-log-prefix --tail 1 api 2>/dev/null | tail -n 1)
+  if [ -n "$line" ] && [ "$line" != "$last" ]; then echo "  $line"; last="$line"; fi
+  sleep 3
+done
 echo "Ready: curl 'localhost:8000/search?q=people+that+work+at+google'"

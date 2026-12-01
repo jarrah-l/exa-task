@@ -7,6 +7,8 @@ results can be restricted to a candidate set from the graph (``restrict_ids``) a
 
 from __future__ import annotations
 
+import logging
+import time
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -15,6 +17,8 @@ from lancedb.index import FTS
 from lancedb.rerankers import RRFReranker
 
 from peoplesearch.core.interfaces import Embedder, TextHit
+
+log = logging.getLogger(__name__)
 
 # Columns every collection has; anything else in a row is kept as metadata on hits.
 BASE_COLUMNS = {"chunk_id", "entity_id", "text", "vector"}
@@ -46,14 +50,18 @@ class LanceTextStore:
         worth of vectors and activations, whatever the corpus size.
         """
         table = None
+        t0 = time.perf_counter()
         for i in range(0, len(rows), chunk):
             part = rows[i : i + chunk]
+            log.info("%s: embedding %d–%d of %d (%.0fs elapsed)", name, i, min(i + chunk, len(rows)), len(rows),
+                     time.perf_counter() - t0)
             vectors = self.embedder.embed_documents([r["text"] for r in part])
             part = [{**r, "vector": v} for r, v in zip(part, vectors)]
             if table is None:
                 table = self.db.create_table(name, part, mode="overwrite")
             else:
                 table.add(part)
+        log.info("%s: building full-text and id indexes", name)
         table.create_index("text", config=FTS(), replace=True)
         table.create_scalar_index("entity_id", replace=True)
         self._tables.pop(name, None)
