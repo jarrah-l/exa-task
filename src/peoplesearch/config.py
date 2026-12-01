@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     # --- embeddings -------------------------------------------------------
     embedder: str = "fastembed"  # fastembed | wordllama | openai
     embed_model: str = "BAAI/bge-small-en-v1.5"
+    # Ingest-time embedding parallelism. Each extra worker is a separate process with its own copy of
+    # the model and its own ONNX memory arena, so memory grows linearly with this. 1 = a single
+    # process (ONNX Runtime still uses several threads inside it).
+    embed_workers: int = 1
+    embed_batch_size: int = 32
 
     # --- LLM query parser (any OpenAI-compatible endpoint; OpenRouter by default) ---
     llm_enabled: bool = True

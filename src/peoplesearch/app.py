@@ -21,7 +21,8 @@ log = logging.getLogger(__name__)
 
 def make_stores(settings: Settings) -> tuple[Neo4jClient, LanceTextStore]:
     neo4j = Neo4jClient(settings.neo4j_uri, settings.neo4j_user, settings.neo4j_password)
-    embedder = make_embedder(settings.embedder, settings.embed_model)
+    embedder = make_embedder(settings.embedder, settings.embed_model,
+                             workers=settings.embed_workers, batch_size=settings.embed_batch_size)
     return neo4j, LanceTextStore(settings.index_dir, embedder)
 
 

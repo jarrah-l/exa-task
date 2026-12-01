@@ -16,17 +16,19 @@ def _normalise(v: np.ndarray) -> np.ndarray:
 class FastEmbedEmbedder:
     """Local ONNX model (default BAAI/bge-small-en-v1.5): ~10–30 ms per query on a laptop CPU, no network."""
 
-    def __init__(self, model: str):
+    def __init__(self, model: str, workers: int = 1, batch_size: int = 32):
         from fastembed import TextEmbedding
 
         self.model = TextEmbedding(model)
+        self.workers = max(1, workers)
+        self.batch_size = batch_size
         self.dim = len(next(iter(self.model.embed(["probe"]))))
 
     def embed_documents(self, texts: Sequence[str]) -> np.ndarray:
-        # parallel=0: fastembed shards large inputs across one ONNX worker process per CPU core.
-        # Below a few thousand texts the process start-up costs more than it saves.
-        parallel = 0 if len(texts) > 2000 else None
-        return _normalise(np.stack(list(self.model.embed(list(texts), batch_size=256, parallel=parallel))))
+        # Never parallel=0 (one process per core): on a many-core laptop that multiplies model and
+        # activation memory by the core count and exhausted 30 GB of RAM in practice.
+        parallel = self.workers if self.workers > 1 and len(texts) > 2000 else None
+        return _normalise(np.stack(list(self.model.embed(list(texts), batch_size=self.batch_size, parallel=parallel))))
 
     @lru_cache(maxsize=4096)
     def embed_query(self, text: str) -> np.ndarray:
@@ -73,9 +75,9 @@ class OpenAIEmbedder:
         return _normalise(np.array(self.client.embeddings.create(model=self.model, input=[text]).data[0].embedding))
 
 
-def make_embedder(kind: str, model: str, openai_client=None):
+def make_embedder(kind: str, model: str, openai_client=None, workers: int = 1, batch_size: int = 32):
     if kind == "fastembed":
-        return FastEmbedEmbedder(model)
+        return FastEmbedEmbedder(model, workers, batch_size)
     if kind == "wordllama":
         return WordLlamaEmbedder()
     if kind == "openai":
