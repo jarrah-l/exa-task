@@ -42,3 +42,9 @@ query, which can serve as a grading rubric.
 - `active_experience_company_id` disagrees with the position flagged active for 691 people; we trust the position flag.
 - `inferred_skills` is noisy (median 103 per person, includes words like "across"); not used as a filter.
 - 8,784 positions have a company name but no id; they are keyed by normalised name (`n:<name>`).
+
+## Duplicate profiles
+
+93 LinkedIn profiles appear under 2–3 person ids each (94 extra ids) with identical content. Ingest keeps
+the first id per `linkedin_url` and lists the others in the person's `duplicate_ids`, which results show
+in `display`. Graders that expect a dropped id should treat any id in `duplicate_ids` as a match.
