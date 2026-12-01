@@ -32,7 +32,7 @@ class SearchPipeline:
     def __init__(self, domain: Domain, parser: QueryParser, executor: Executor, backends: Backends = Backends(),
                  tags: TagResolver | None = None, verifier: Verifier | None = None,
                  verify_default: bool = False, total_deadline_ms: float = 900, hints_default: bool = False,
-                 synonyms: Synonyms | None = None, soft_tags: bool = False):
+                 synonyms: Synonyms | None = None, soft_tags: bool = False, vector_from_query: bool = False):
         self.domain = domain
         self.parser = parser
         self.executor = executor
@@ -45,6 +45,9 @@ class SearchPipeline:
         # Experiment switch: TAGS constraints only rank, never filter. Tags miss many relevant records
         # (a health-tech company filed under software), so a hard tag filter caps recall.
         self.soft_tags = soft_tags
+        # Latency switch: the vector half of text search embeds the raw query, which is prefetched while
+        # the LLM parses, instead of the plan's text query, which can only be embedded after it.
+        self.vector_from_query = vector_from_query
         self.synonyms = synonyms or Synonyms()  # equivalent names supplied as data (renames, nicknames)
 
     async def search(
@@ -69,7 +72,7 @@ class SearchPipeline:
         t_parse = time.perf_counter()
         # Start embedding the plan's text query now, so it overlaps tag resolution (its own embedding
         # call) instead of following it: on a cold cache they were two serial ~400 ms calls.
-        prefetch = getattr(self.domain.text, "prefetch", None)
+        prefetch = None if self.vector_from_query else getattr(self.domain.text, "prefetch", None)
         text_query = route(plan, self.domain.catalog, backends).text_query if prefetch else None
         if text_query:
             prefetch([text_query])
@@ -84,6 +87,8 @@ class SearchPipeline:
         t_resolve = time.perf_counter()
         trace.record("resolve", plan=plan.model_dump(mode="json"))
         ex = route(plan, self.domain.catalog, backends)
+        if self.vector_from_query and ex.text_query:
+            ex.vector_text = query
         ex.notes.extend(self._coverage_notes(plan))
         trace.record("route", route=ex.route, execution_plan=ex.to_dict())
         use_verifier = self.verify_default if verify is None else verify

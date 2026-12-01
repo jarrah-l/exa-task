@@ -83,6 +83,10 @@ class LanceTextStore:
         rows = self._table(collection).search().where(f"entity_id IN ({_sql_list(ids)})").limit(len(ids) * 50).to_list()
         return [self._hit(r, 0.0, keep_vector=True) for r in rows]
 
+    def embed_query(self, text: str) -> np.ndarray:
+        """One query vector; waits for a prefetch of the same text instead of calling again."""
+        return self.embedder.embed_query(text)
+
     def embed_queries(self, texts: Sequence[str]) -> np.ndarray:
         """Query vectors for several texts in one embedding call (cached ones are free)."""
         batched = getattr(self.embedder, "embed_queries", None)

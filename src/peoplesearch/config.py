@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     soft_match_weight: float = 0.5
     # Experiment: TAGS constraints (industry concepts) rank instead of filtering.
     soft_tags: bool = False
+    # Latency: embed the raw query (started while the LLM parses) for vector search, not the plan's text.
+    vector_from_query: bool = False
     # Show the LLM parser the vocabulary values that contain words of the query, so it can answer with
     # real values (resolved from stored vectors, no embedding call). Requests can override with ?hints=.
     vocab_hints: bool = False

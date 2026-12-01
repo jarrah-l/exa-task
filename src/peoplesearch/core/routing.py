@@ -26,6 +26,9 @@ class ExecutionPlan:
     # When the text query carries a role/job with a temporal ("current sales leader"), restrict text
     # matching to chunks from that time, so a past job can't satisfy a current-role intent.
     text_temporal: str | None = None
+    # Text whose embedding drives the vector half of text search, when it should differ from
+    # text_query (e.g. the raw query, whose embedding was started before the parse finished).
+    vector_text: str | None = None
     notes: list[str] = field(default_factory=list)
 
     @property

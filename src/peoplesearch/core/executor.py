@@ -107,9 +107,12 @@ class Executor:
                 scoped = (self.domain.scoped_text_filter(ex.target, ex.text_temporal, graph_constraints)
                           if self.domain.scoped_text_filter else None)
                 wheres = [w for w in (entity.text_where, entity.temporal_where.get(ex.text_temporal or ""), scoped) if w]
+                vector = (self.domain.text.embed_query(ex.vector_text)
+                          if ex.vector_text and ex.text_mode != "lexical" else None)
                 text_hits = self.domain.text.search(
                     entity.collection,
                     ex.text_query,
+                    vector=vector,
                     limit=keep * TEXT_OVERFETCH,
                     restrict_ids=restrict,
                     where=" AND ".join(f"({w})" for w in wheres) or None,
