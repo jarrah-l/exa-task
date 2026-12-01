@@ -19,6 +19,7 @@ from pathlib import Path
 from statistics import quantiles
 
 from metrics import capped_recall_at_k, judged_precision_at_k, mean_or_none, precision_at_k, recall_at_k
+from splits import assign_splits
 from searchers import Bm25Searcher, HttpSearcher, timed_search
 
 HERE = Path(__file__).parent
@@ -134,11 +135,15 @@ def main():
                         help="score only results the service did not flag as relaxed/partial")
     parser.add_argument("--send-type", action="store_true",
                         help="tell the service each query's entity type (&type=), instead of letting it infer")
+    parser.add_argument("--split", choices=["train", "heldout", "all"], default="all",
+                        help="tune on train, report heldout (see splits.py)")
     parser.add_argument("--by", choices=["category", "template", "entity_type"], default="category")
     args = parser.parse_args()
 
     searcher = HttpSearcher(args.endpoint, send_type=args.send_type) if args.endpoint else Bm25Searcher(*args.bm25)
-    queries = [q for path in args.sets for q in load_jsonl(path)]
+    queries = assign_splits([q for path in args.sets for q in load_jsonl(path)])
+    if args.split != "all":
+        queries = [q for q in queries if q["split"] == args.split]
     judgments = load_judgments(args.qrels)
     aliases = json.load(open(args.aliases)) if Path(args.aliases).exists() else {}
     max_k = max(args.k)

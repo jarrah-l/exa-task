@@ -39,6 +39,7 @@ from pathlib import Path
 
 from corpus import load_companies, load_people
 from llm import BudgetExceeded, OpenRouter
+from splits import assign_splits
 
 HERE = Path(__file__).parent
 QRELS = HERE / "qrels"
@@ -364,7 +365,7 @@ def finalise(queries: list[dict], results: dict[str, dict], models: dict) -> lis
         elif not r["answerable"]:
             q["category"] = "no_answer"
         kept.append(q)
-    return kept
+    return assign_splits(kept)
 
 
 def main():
