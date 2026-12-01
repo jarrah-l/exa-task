@@ -70,7 +70,12 @@ class SearchPipeline:
         if verify.enabled and self.scorer_for is None:
             notes.append("verifier skipped: no reranker configured")
             verify = replace(verify, enabled=False)
+        if verify.enabled and any(c.aggregate for c in plan.constraints):
+            # The query asked for an order by a count ("most ..."); relevance must not override it.
+            verify = replace(verify, enabled=False)
         # Store clients are synchronous; keep them off the event loop.
+        if plan.limit:  # "top 5 ...": the query's own count wins over a larger default k
+            k = min(k, plan.limit)
         retrieval = await run_in_threadpool(self.executor.retrieve, ex, k, verify.depth if verify.enabled else 0)
         rerank = None
         if verify.enabled and retrieval.fused:

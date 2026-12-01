@@ -14,6 +14,8 @@ Guidance:
   staff_school ("companies with Stanford alumni") or founder_school ("startups founded by MIT grads").
 - "companies like X" means similar_company with X's name and a short description of what X does.
 - Industry words ("hedge fund", "insurance", "bank") go in employer_industry (people) or industry (companies).
+- "hire/hired from X" describes the company's staff: staff_past_employer X. When the user asks which companies
+  have the most such people, or how many, add aggregate "count" to that constraint; "top N" sets limit N.
 - Never invent constraints the query does not state.
 """
 
@@ -66,5 +68,13 @@ EXAMPLES: list[tuple[str, dict]] = [
              "required": False},
         ],
         "text_query": "email marketing and outreach automation software",
+    }),
+    ("top 10 companies that hired the most people from Google", {
+        "target": "company",
+        "constraints": [
+            {"field": "staff_past_employer", "op": "in", "value": ["Google"], "required": True, "aggregate": "count"},
+        ],
+        "text_query": None,
+        "limit": 10,
     }),
 ]

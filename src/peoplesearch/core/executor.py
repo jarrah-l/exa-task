@@ -202,4 +202,7 @@ class Executor:
 
 
 def _graph_hit(g: GraphHit) -> dict:
-    return {"id": g.id, "soft_matches": g.soft_matches, "prior": g.prior, "evidence": [e.text for e in g.evidence]}
+    hit = {"id": g.id, "soft_matches": g.soft_matches, "prior": g.prior, "evidence": [e.text for e in g.evidence]}
+    if g.count is not None:
+        hit["count"] = g.count
+    return hit
