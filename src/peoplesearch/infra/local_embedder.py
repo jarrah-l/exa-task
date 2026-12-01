@@ -4,7 +4,7 @@ Retrieval always uses the API embedder. This one exists so that, before the LLM 
 query can be matched against field-value vocabularies in a few milliseconds instead of a ~400 ms API
 call (measured on the 5k corpus: bge-small reached about the same menu coverage as the API model).
 
-The model directory holds an exported encoder, ``model.onnx`` (or ``onnx/model.onnx``), and its
+The model directory holds an exported encoder, ``model.onnx`` (or any ``*.onnx``, also under ``onnx/``), and its
 ``tokenizer.json``, e.g. BAAI/bge-small-en-v1.5. Needs the optional extra ``local-values``.
 """
 
@@ -24,7 +24,10 @@ class OnnxEmbedder:
         import onnxruntime
         from tokenizers import Tokenizer
 
-        model = next((p for p in (model_dir / "model.onnx", model_dir / "onnx" / "model.onnx") if p.exists()), None)
+        # model.onnx (Hugging Face exports), else any other .onnx there, e.g. fastembed's model_optimized.onnx.
+        found = [model_dir / "model.onnx", model_dir / "onnx" / "model.onnx",
+                 *sorted(model_dir.glob("*.onnx")), *sorted(model_dir.glob("onnx/*.onnx"))]
+        model = next((p for p in found if p.exists()), None)
         if model is None:
             raise FileNotFoundError(f"no model.onnx under {model_dir}")
         self.name = model_dir.name
