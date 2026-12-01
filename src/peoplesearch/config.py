@@ -20,20 +20,14 @@ class Settings(BaseSettings):
     neo4j_password: str = "peoplesearch"
 
     # --- embeddings -------------------------------------------------------
-    embedder: str = "openai"  # openai (API, fast ingest) | fastembed (local CPU) | wordllama (offline tests)
-    # Model id for the chosen embedder. For fastembed use e.g. "BAAI/bge-small-en-v1.5". For openai
-    # via OpenRouter use the "openai/" prefix; against api.openai.com use plain "text-embedding-3-small".
+    embedder: str = "openai"  # the only embedder: OpenAI text-embedding-3-small over an OpenAI-compatible API
+    # Via OpenRouter use the "openai/" prefix; against api.openai.com use plain "text-embedding-3-small".
     embed_model: str = "openai/text-embedding-3-small"
     # Embeddings endpoint and key; unset means "same as the LLM parser" (OpenRouter + its key).
     embed_base_url: str | None = None
     embed_api_key_file: Path | None = None
     embed_concurrency: int = 8  # concurrent API requests during ingest
     embed_request_batch: int = 256  # texts per API request
-    # fastembed only: ingest-time parallelism. Each extra worker is a separate process with its own copy of
-    # the model and its own ONNX memory arena, so memory grows linearly with this. 1 = a single
-    # process (ONNX Runtime still uses several threads inside it).
-    embed_workers: int = 1
-    embed_batch_size: int = 32
 
     # --- LLM query parser (any OpenAI-compatible endpoint; OpenRouter by default) ---
     llm_enabled: bool = True
