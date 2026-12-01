@@ -22,6 +22,12 @@ from peoplesearch.infra.embedding_cache import EmbeddingCache
 
 log = logging.getLogger(__name__)
 
+# Rows per IVF partition of the vector index; with LanceDB's default of 20 probes this searches
+# every partition of our ~50k-row tables, so results match a flat scan while memory stays flat.
+ROWS_PER_PARTITION = 4096
+# Up to this many graph candidates, dense search skips the index and scans their rows exactly.
+EXACT_SEARCH_MAX_IDS = 5000
+
 # Columns every collection has; anything else in a row is kept as metadata on hits.
 BASE_COLUMNS = {"chunk_id", "entity_id", "text", "vector"}
 
@@ -65,9 +71,13 @@ class LanceTextStore:
                 table = self.db.create_table(name, part, mode="overwrite")
             else:
                 table.add(part)
-        log.info("%s: building full-text and id indexes", name)
+        log.info("%s: building full-text, id and vector indexes", name)
         table.create_index("text", config=FTS(), replace=True)
         table.create_scalar_index("entity_id", replace=True)
+        # Without a vector index every dense query scans all vectors (~330 MB for the person chunks),
+        # which ratcheted the API's memory up until it was OOM-killed under sustained load.
+        table.create_index(index_type="IVF_HNSW_SQ", vector_column_name="vector", replace=True,
+                           num_partitions=max(1, len(rows) // ROWS_PER_PARTITION))
         self._tables.pop(name, None)
         return len(rows)
 
@@ -128,6 +138,15 @@ class LanceTextStore:
             score_of = lambda row: float(row["_score"])  # noqa: E731
         else:
             raise ValueError(f"unknown text search mode {mode!r}")
+        if mode != "lexical" and restrict_ids is not None and len(restrict_ids) <= EXACT_SEARCH_MAX_IDS:
+            # A small candidate set from the graph: scan just those rows exactly. An approximate index
+            # can miss rows when a filter removes most of its neighbours.
+            q = q.bypass_vector_index()
         if filters:
             q = q.where(" AND ".join(f"({f})" for f in filters), prefilter=True)
+        # Leave the vector column out of results: hits never need it and it is 6 KB a row.
+        q = q.select(self._columns(collection))
         return [self._hit(row, score_of(row)) for row in q.to_list()]
+
+    def _columns(self, collection: str) -> list[str]:
+        return [c for c in self._table(collection).schema.names if c != "vector"]

@@ -12,6 +12,13 @@ Query groups: each synthetic (entity type, category) slice, e.g. "synthetic pers
 sample set. Sample sets only get precision/recall once judge.py has labelled their pooled results,
 so the usual sequence is: ablation -> judge (over runs/ablation-*.jsonl) -> ablation --rescore.
 
+Raw results are cached: each combination's run file is reused for any query (same text and entity
+type) it already holds without error, so a new truth set, new judge labels or new queries only
+query what is missing. Pass --fresh after changing the service.
+
+Each group also gets wins and losses: the queries where a combination beats, or loses to, all three
+backends together by the most, with the top results of both.
+
 Usage:
   python ablation.py --sets sets/*.jsonl --endpoint http://localhost:8000/search
   python ablation.py --sets sets/*.jsonl --rescore        # re-score saved runs after judging
@@ -19,6 +26,7 @@ Usage:
 
 import argparse
 import json
+import time
 from collections import defaultdict
 from itertools import combinations
 from pathlib import Path
@@ -65,19 +73,51 @@ def graded_id(result, entity_type: str, aliases: dict[str, str]) -> str:
     return aliases.get(result.id, result.id) if result.type == "person" else result.id
 
 
-def run_combo(combo, queries, endpoint: str, k: int, send_type: bool, runs_dir: Path) -> list[dict]:
+def cache_key(query: dict) -> tuple[str, str]:
+    return query["query"], query["entity_type"]
+
+
+def run_combo(combo, queries, endpoint: str, k: int, send_type: bool, runs_dir: Path, fresh: bool) -> list[dict]:
+    path = runs_dir / f"ablation-{combo_name(combo)}.jsonl"
+    cached = {} if fresh else {cache_key(line): line for line in load_jsonl(path) if not line.get("error")}
     searcher = HttpSearcher(endpoint, send_type=send_type, extra_params={"backends": ",".join(combo)})
-    timed_search(searcher, "warm up", k, "person")  # first request pays for lazy loading; don't time it
     aliases = load_aliases()
-    lines = []
+    lines, misses = [], 0
     for q, _ in queries:
+        hit = cached.get(cache_key(q))
+        if hit is not None and hit.get("k", 0) >= k:
+            lines.append({**hit, "query_id": q["query_id"]})
+            continue
+        if misses == 0:
+            timed_search(searcher, "warm up", k, "person")  # first request pays for lazy loading; don't time it
+        misses += 1
         results, latency_ms, error = timed_search(searcher, q["query"], k, q["entity_type"])
-        ranked = [graded_id(r, q["entity_type"], aliases) for r in results]
         lines.append({"query_id": q["query_id"], "query": q["query"], "entity_type": q["entity_type"],
-                      "ranked": ranked, "partial": [], "latency_ms": round(latency_ms, 1), "error": error})
-    with open(runs_dir / f"ablation-{combo_name(combo)}.jsonl", "w") as f:
-        f.writelines(json.dumps(line) + "\n" for line in lines)
+                      "ranked": [graded_id(r, q["entity_type"], aliases) for r in results],
+                      "labels": [r.label for r in results], "partial": [], "k": k,
+                      "latency_ms": round(latency_ms, 1), "error": error})
+    # Keep cached lines for queries not in this run too, so switching sets never throws results away.
+    keep = {cache_key(line): line for line in cached.values()}
+    keep.update({cache_key(line): line for line in lines})
+    with open(path, "w") as f:
+        f.writelines(json.dumps(line) + "\n" for line in keep.values())
+    print(f"  {combo_name(combo)}: {misses} queried, {len(lines) - misses} from cache", flush=True)
     return lines
+
+
+def score_rows(queries, run_lines: list[dict], ks: list[int], judgments) -> dict[str, dict]:
+    """query_id -> scored row (with the run line attached), for one combination."""
+    by_id = {line["query_id"]: line for line in run_lines}
+    rows = {}
+    for q, set_name in queries:
+        line = by_id.get(q["query_id"])
+        if line is None:
+            continue
+        row = score_query(q, line["ranked"], set(), ks, judgments)
+        row.update(latency_ms=line["latency_ms"], error=line["error"], empty=not line["ranked"],
+                   group=group_of(q, set_name), line=line, query=q)
+        rows[q["query_id"]] = row
+    return rows
 
 
 def summarise(queries, run_lines: list[dict], ks: list[int], judgments) -> dict:
@@ -113,6 +153,70 @@ def summarise(queries, run_lines: list[dict], ks: list[int], judgments) -> dict:
                     s[metric] = value
         out[name] = s
     return out
+
+
+REFERENCE = "vector+lexical+graph"
+
+
+def relevant_ids(query: dict, judgments: dict) -> set[str]:
+    if query.get("complete"):
+        return set(query["relevant_ids"])
+    return {rid for rid, rel in judgments.get(query["query_id"], {}).items() if rel}
+
+
+def top_results(row: dict, relevant: set[str], n: int = 3) -> list[str]:
+    line = row["line"]
+    labels = line.get("labels") or [""] * len(line["ranked"])
+    return [("✓ " if rid in relevant else "✗ " if relevant else "") + (label or rid)
+            for rid, label in list(zip(line["ranked"], labels))[:n]]
+
+
+def examples(per_combo: dict[str, dict], judgments, k: int, n: int = 3) -> dict:
+    """Per group and combination: the queries it wins and loses by most against all three backends."""
+    if REFERENCE not in per_combo:
+        return {}
+    metric = f"R@{k}"
+    ref = per_combo[REFERENCE]
+    out = defaultdict(dict)
+    for combo, rows in per_combo.items():
+        if combo == REFERENCE:
+            continue
+        deltas = defaultdict(list)
+        for qid, row in rows.items():
+            other = ref.get(qid)
+            if other is None or row.get(metric) is None or other.get(metric) is None:
+                continue
+            deltas[row["group"]].append((row[metric] - other[metric], row, other))
+        for group, items in deltas.items():
+            items.sort(key=lambda x: x[0])
+
+            def show(delta, row, other):
+                relevant = relevant_ids(row["query"], judgments)
+                return {"query": row["query"]["query"], "delta": round(delta, 3),
+                        combo: round(row[metric], 3), REFERENCE: round(other[metric], 3),
+                        "top_" + combo: top_results(row, relevant), "top_" + REFERENCE: top_results(other, relevant)}
+
+            out[group][combo] = {"metric": metric,
+                                 "wins": [show(*x) for x in reversed(items[-n:]) if x[0] > 0],
+                                 "losses": [show(*x) for x in items[:n] if x[0] < 0]}
+    return dict(out)
+
+
+def examples_markdown(ex: dict) -> str:
+    lines = ["# Wins and losses against all three backends", ""]
+    for group in sorted(ex):
+        lines += [f"## {group}", ""]
+        for combo, e in ex[group].items():
+            if not (e["wins"] or e["losses"]):
+                continue
+            lines.append(f"### {combo} ({e['metric']})")
+            for kind in ("wins", "losses"):
+                for item in e[kind][:2]:
+                    lines.append(f"- **{kind[:-1]}** {item['delta']:+.2f}: \"{item['query']}\"  ")
+                    lines.append(f"  {combo}: {'; '.join(item['top_' + combo]) or '(nothing)'}  ")
+                    lines.append(f"  all three: {'; '.join(item['top_' + REFERENCE]) or '(nothing)'}")
+            lines.append("")
+    return "\n".join(lines)
 
 
 def fmt(value, pct=False) -> str:
@@ -159,6 +263,7 @@ def main():
     parser.add_argument("--qrels", default=str(DEFAULT_QRELS))
     parser.add_argument("--send-type", action="store_true", help="pass each query's entity type (&type=)")
     parser.add_argument("--label", default="", help="free text stored in the summary, e.g. the embedder used")
+    parser.add_argument("--fresh", action="store_true", help="ignore cached results and query everything again")
     args = parser.parse_args()
 
     queries = [(q, Path(path).stem) for path in args.sets for q in load_jsonl(path)]
@@ -168,23 +273,28 @@ def main():
     runs_dir.mkdir(exist_ok=True)
     max_k = max(args.k)
 
-    summary = {}
+    summary, per_combo = {}, {}
+    started = time.perf_counter()
     for combo in combos:
         name = combo_name(combo)
         if args.rescore:
-            run_lines = load_jsonl(runs_dir / f"ablation-{name}.jsonl")
+            saved = {cache_key(line): line for line in load_jsonl(runs_dir / f"ablation-{name}.jsonl")}
+            run_lines = [{**saved[cache_key(q)], "query_id": q["query_id"]} for q, _ in queries if cache_key(q) in saved]
         else:
             print(f"running {name} over {len(queries)} queries...", flush=True)
-            run_lines = run_combo(combo, queries, args.endpoint, max_k, args.send_type, runs_dir)
+            run_lines = run_combo(combo, queries, args.endpoint, max_k, args.send_type, runs_dir, args.fresh)
         summary[name] = summarise(queries, run_lines, args.k, judgments)
+        per_combo[name] = score_rows(queries, run_lines, args.k, judgments)
         overall = summary[name]["all queries"]
         print(f"  {name:22s} p50 {overall['p50_ms']:.0f} ms  p95 {overall['p95_ms']:.0f} ms  "
               f"errors {overall['errors']}", flush=True)
 
+    ex = examples(per_combo, judgments, min(args.k))
     with open(runs_dir / "ablation.summary.json", "w") as f:
         json.dump({"label": args.label, "k": args.k, "judgments": sum(len(v) for v in judgments.values()),
-                   "summary": summary}, f, indent=2)
-    (runs_dir / "ablation.md").write_text(markdown(summary, args.k))
+                   "seconds": round(time.perf_counter() - started, 1), "summary": summary, "examples": ex}, f, indent=2)
+    (runs_dir / "ablation.md").write_text(markdown(summary, args.k) + "\n" + examples_markdown(ex))
+    print(f"took {time.perf_counter() - started:.0f}s")
     print(f"\nwrote {runs_dir / 'ablation.summary.json'} and {runs_dir / 'ablation.md'}")
 
 
