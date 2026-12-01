@@ -172,7 +172,7 @@ class Executor:
     # ------------------------------------------------------------------ stages
 
     def _expand(self, c: Constraint, ex: ExecutionPlan, notes: list[str]) -> Constraint:
-        """Turn e.g. ``similar_company ~ PitchBook`` into ``employer IN [hits]`` via text search."""
+        """Turn e.g. ``similar_company ~ Duolingo`` into ``employer IN [hits]`` via text search."""
         spec = self.catalog.get(c.field)
         assert spec and spec.expansion
         seed = c.value if isinstance(c.value, str) else " ".join(str(v) for v in (c.value or {}).values() if v)

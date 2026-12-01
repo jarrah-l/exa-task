@@ -79,7 +79,7 @@ CATALOG = FieldCatalog.of(
               "companies similar to an example company (give its name and a one-line description)",
               (Op.SIMILAR,), (PERSON, COMPANY), temporal=True,
               expansion=Expansion(COMPANY_COLLECTION, {PERSON: "employer", COMPANY: "company"}),
-              example='{"name": "PitchBook", "description": "private market financial data platform"}', kind=FieldKind.EXEMPLAR),
+              example='{"name": "Duolingo", "description": "language-learning app"}', kind=FieldKind.EXEMPLAR),
     # ---- free text ----
     FieldSpec("topic", Backend.TEXT, "skills, topics, products, things worked on or written about",
               (Op.MATCH,), (PERSON, COMPANY), kind=FieldKind.TEXT),
