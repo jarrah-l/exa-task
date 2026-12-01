@@ -2,14 +2,18 @@
 
 Routing is a pure function of the plan and the field catalog, so it is cheap, deterministic and
 testable. The route label (e.g. ``expand→graph→text``) is returned to callers for explainability.
+
+When a backend is switched off (see ``core.backends``), routing degrades rather than fails: graph
+fields are searched as text, and with no text search left, only the graph constraints run.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .backends import Backends
 from .catalog import Backend, FieldCatalog
-from .plan import Constraint, QueryPlan
+from .plan import Constraint, Op, QueryPlan
 
 
 @dataclass
@@ -18,6 +22,7 @@ class ExecutionPlan:
     expansions: list[Constraint] = field(default_factory=list)
     graph: list[Constraint] = field(default_factory=list)
     text_query: str | None = None
+    text_mode: str | None = "hybrid"  # hybrid | vector | lexical; None when text search is disabled
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -28,7 +33,7 @@ class ExecutionPlan:
         if self.graph or self.expansions:
             stages.append("graph")
         if self.text_query:
-            stages.append("text")
+            stages.append("text" if self.text_mode == "hybrid" else f"text({self.text_mode})")
         return "→".join(stages) or "empty"
 
 
@@ -40,8 +45,8 @@ def _as_text(value) -> str:
     return str(value)
 
 
-def route(plan: QueryPlan, catalog: FieldCatalog) -> ExecutionPlan:
-    ex = ExecutionPlan(target=plan.target)
+def route(plan: QueryPlan, catalog: FieldCatalog, backends: Backends = Backends()) -> ExecutionPlan:
+    ex = ExecutionPlan(target=plan.target, text_mode=backends.text_mode)
     text_parts: list[str] = [plan.text_query] if plan.text_query else []
 
     for c in plan.constraints:
@@ -51,16 +56,31 @@ def route(plan: QueryPlan, catalog: FieldCatalog) -> ExecutionPlan:
             ex.notes.append(f"'{c.field}' is not filterable for {plan.target}; searched as text instead")
             text_parts.append(_as_text(c.value))
             continue
+        if spec.backend is not Backend.TEXT and not backends.graph:
+            # Without the graph a hard filter can only become a ranking hint in the text query.
+            # Numeric ranges and negations have no useful text form, so those are dropped.
+            if not c.negate and c.op is not Op.RANGE:
+                ex.notes.append(f"graph disabled: '{c.field}' searched as text instead")
+                text_parts.append(_as_text(c.value))
+            else:
+                ex.notes.append(f"graph disabled: dropped '{c.describe()}'")
+            continue
         if spec.backend is Backend.GRAPH:
             ex.graph.append(c)
         elif spec.backend is Backend.EXPAND:
-            ex.expansions.append(c)
+            if ex.text_mode is None:  # expansions are text searches themselves
+                ex.notes.append(f"text search disabled: dropped '{c.describe()}'")
+            else:
+                ex.expansions.append(c)
         elif not c.negate:  # negated free text has no sensible semantic meaning; drop it
             text_parts.append(_as_text(c.value))
 
     text = " ".join(p for p in text_parts if p and p.strip()).strip()
+    if text and ex.text_mode is None:
+        ex.notes.append(f"text search disabled: ignored '{text}'")
+        text = ""
     ex.text_query = text or None
-    if not (ex.graph or ex.expansions or ex.text_query):
+    if not (ex.graph or ex.expansions or ex.text_query) and ex.text_mode is not None:
         # Nothing structured and nothing left over: fall back to searching the raw query.
         ex.text_query = plan.query
     return ex

@@ -48,8 +48,9 @@ class TextStore(Protocol):
         limit: int,
         restrict_ids: Sequence[str] | None = None,
         where: str | None = None,
+        mode: str = "hybrid",
     ) -> list[TextHit]:
-        """Hybrid (dense + lexical) search over one collection, best first."""
+        """Search one collection, best first. ``mode``: ``hybrid`` (dense + lexical), ``vector`` or ``lexical``."""
 
     def fetch(self, collection: str, ids: Sequence[str]) -> list[TextHit]:
         """The stored chunks of the given entities (unscored)."""

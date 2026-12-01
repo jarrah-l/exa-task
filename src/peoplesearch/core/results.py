@@ -28,6 +28,7 @@ class Result(BaseModel):
 class SearchResponse(BaseModel):
     query: str
     route: str
+    backends: list[str] = Field(default_factory=list)  # retrieval systems this search was allowed to use
     plan: QueryPlan
     results: list[Result]
     notes: list[str] = Field(default_factory=list)
