@@ -16,8 +16,8 @@ Run everything from this directory. It needs Python 3.10+ and uses only the stan
 | file | queries | truth | what it's for |
 |---|---|---|---|
 | `synthetic.jsonl` | ~270 (people and company) | exact for structured queries, LLM-labelled for the rest (`truth` field) | true recall; slices by routing path |
-| `sample_people.jsonl` | 190 | LLM-labelled over the whole corpus (`label.py`) | the supplied people queries |
-| `sample_companies.jsonl` | 247 | LLM-labelled over the whole corpus (`label.py`) | the supplied company queries |
+| `sample_people.jsonl` | 178 | LLM-labelled over the whole corpus (`label.py`) | the supplied people queries, made answerable (see below) |
+| `sample_companies.jsonl` | 226 | LLM-labelled over the whole corpus (`label.py`) | the supplied company queries, made answerable (see below) |
 
 Each synthetic query has a `category`, which says which routing path it should exercise:
 
@@ -25,6 +25,16 @@ Each synthetic query has a `category`, which says which routing path it should e
 - `text`: the answer comes from titles, industry or keywords alone, e.g. "senior machine learning engineers".
 - `hybrid`: the query needs a relationship constraint and a text constraint together, e.g. "product managers who went to UC Berkeley".
 - `no_answer`: nothing in the corpus can match, because everyone is in San Francisco. These are scored as "correctly empty" (no non-partial results) instead of P/R.
+
+## Making the sample queries answerable (`solvability/`)
+
+Many supplied queries can't be answered from this corpus (other cities, news, hiring, web evidence). `solvability/make_solvable.py` turns the untouched originals in `sets/original/` into the sample sets above (version `solvable-v1`):
+
+- **Keep, rewrite or drop.** A cheap model (10 queries per call) compares each query with a capability profile that `solvability/profile_corpus.py` derives from the raw records, so no corpus facts are hardcoded. It keeps the query verbatim when it can, makes a minimal rewrite when it can't (swap an absent value, drop an unsupported secondary constraint), and drops it when the core subject isn't in the data.
+- **Checks run by code.** Each query also gets literal checks (a place, a named company, a number range) that code runs over the raw records. Queries that nothing passes get one batched fix round, and are dropped if they still match nothing.
+- **Replacements.** Every dropped query gets one replacement in the same style and use case, written from records near its topic and checked the same way.
+
+Each row records `origin` (`kept`, `rewritten` or `replacement`, the original query and the reason), the hard `criteria` the labeller grades against, and `query_types` for coverage. Rewritten queries get the id `<original id>-r1`, and replacements get `rep-NNNN`. Dropped originals are in `sets/sample_dropped.jsonl`. The per-query trace is in `solvability/decisions.jsonl`, and the counts, coverage and cost (about $0.80 a run) are in `solvability/report.md`. Fuzzy criteria (roles, seniority) are verified only when `label.py` labels the set, so a query it labels with no matches should go back through a rewrite.
 
 ## How answer sets are labelled
 
