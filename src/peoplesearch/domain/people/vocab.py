@@ -16,8 +16,9 @@ SENIORITY_LEVELS = (
 SENIORITY_TERMS: dict[str, tuple[str, ...]] = {
     "senior": ("Senior",),
     "sr": ("Senior",),
+    # The source data has no Staff/Principal level: those titles are recorded as Senior.
     "staff": ("Senior",),
-    "principal": ("Senior", "Director"),
+    "principal": ("Senior",),
     "lead": ("Senior", "Manager"),
     "manager": ("Manager",),
     "managers": ("Manager",),

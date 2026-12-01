@@ -8,6 +8,12 @@ Guidance:
   semantically against job descriptions, so give one short phrase; do not list title variants or synonyms.
 - seniority and function use the allowed values only. When a title is also given they refine ranking, so set
   required=false; make them required only when the level/department is the whole ask ("executives in fintech").
+- seniority is the source data's coarse management level. Staff, principal and lead individual contributors
+  are recorded as "Senior"; Manager, Director, Head and above are people who manage others. For an individual
+  contributor role (engineer, developer, designer, scientist) never add Manager or above.
+- "experienced", "seasoned" or "veteran" describe years of experience, not a level: use years_experience
+  [5, null] with required=false, and no seniority unless a level is named.
+- A role word also implies a function ("devs" -> Engineering and Technical); add it with required=false.
 - "former X" / "used to work at X" / "left X" means temporal=former on employer X. "at X" means current.
 - Role words that describe the same job as an employer share its temporal.
 - Companies described by their people use staff_past_employer ("companies that hired ex-Uber engineers"),
@@ -55,6 +61,17 @@ EXAMPLES: list[tuple[str, dict]] = [
             {"field": "seniority", "op": "in", "value": ["Director", "Head", "President/Vice President", "C-Level"],
              "temporal": "current", "required": False},
             {"field": "function", "op": "in", "value": ["Sales"], "temporal": "current", "required": False},
+        ],
+        "text_query": None,
+    }),
+    ("seasoned designers from fintech companies", {
+        "target": "person",
+        "constraints": [
+            {"field": "title", "op": "match", "value": ["designer"], "temporal": "current", "required": True},
+            {"field": "function", "op": "in", "value": ["Design"], "temporal": "current", "required": False},
+            {"field": "years_experience", "op": "range", "value": [5, None], "required": False},
+            {"field": "employer_industry", "op": "match", "value": ["fintech", "financial technology"],
+             "temporal": "current", "required": True},
         ],
         "text_query": None,
     }),

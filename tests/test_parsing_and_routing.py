@@ -252,3 +252,18 @@ def test_llm_replies_persist_across_instances(tmp_path):
     for _ in range(2):  # two "server processes"
         plan = asyncio.run(LLMParser(domain, client, "m", disk_cache=DiskCache(path, "p")).parse("q"))
     assert len(calls) == 1 and plan.text_query == "x"
+
+
+def test_short_industry_terms_match_whole_words_only():
+    # 'ai' used to match 'retail', 'training' and 'email' categories, so banks and lenders passed an AI filter.
+    from peoplesearch.domain.people.graph import _needles
+    needles = _needles(["AI", "artificial intelligence", "bank"])
+    matches = lambda text: any(n in f" {text} " for n in needles)
+    assert matches("agentic ai") and matches("artificial intelligence ai") and matches("banking")
+    assert not matches("retail") and not matches("airlines and aviation") and not matches("email marketing")
+
+
+def test_years_experience_is_compiled_in_months():
+    cs = [Constraint(field="years_experience", op=Op.RANGE, value=[5, None], required=False)]
+    cypher, params, _ = compile_person_query(cs, 10)
+    assert "total_months" in cypher and 60 in params.values()

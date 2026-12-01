@@ -27,6 +27,7 @@ _COLUMNS: dict[tuple[str, str], str] = {
     (COMPANY, "revenue"): "revenue",
     (COMPANY, "company_location"): "location_norm",
     (PERSON, "location"): "location_norm",
+    (PERSON, "years_experience"): "total_months",
 }
 
 

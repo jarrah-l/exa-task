@@ -1,7 +1,8 @@
 """Graph model for people and companies on Neo4j: schema, bulk load, and constraint → Cypher compilation.
 
 Schema
-    (:Person {id, name, headline, title, company, seniority, function, location, location_norm, prior})
+    (:Person {id, name, headline, title, company, seniority, function, location, location_norm,
+             total_months, prior})
     (:Company {key, name, name_norm, aliases, industry, industry_norm, categories, employees, founded_year,
                total_funding, revenue, is_public, location_norm, in_corpus, prior})
     (:School {key, name})
@@ -55,9 +56,19 @@ def _terms(value) -> list[str]:
     return [fold(v) for v in value if fold(v)]
 
 
+# Terms this short are usually abbreviations ("ai", "ml", "cto"), where a word-prefix match is wrong:
+# ' ai' would match 'airlines' and 'aid'. They must match a whole word instead.
+SHORT_TERM = 3
+
+
+def _needles(value) -> list[str]:
+    """Padded search strings: a word prefix for normal terms ('engineer' -> 'engineering'), a whole
+    word for short ones. Tested against padded text (' head of ai '), so never mid-word ('ai' in 'retail')."""
+    return [f" {t} " if len(t) <= SHORT_TERM else f" {t}" for t in _terms(value)]
+
+
 def _word_match(expr: str, value, P: _Params) -> str:
-    # Left-padded so 'engineer' matches 'engineering' but 'cto' does not match 'director'.
-    return f"any(t IN {P(_terms(value))} WHERE {expr} CONTAINS (' ' + t))"
+    return f"any(t IN {P(_needles(value))} WHERE {expr} CONTAINS t)"
 
 
 def _employer(c: Constraint, v: dict, P: _Params) -> str:
@@ -68,10 +79,11 @@ def _employer(c: Constraint, v: dict, P: _Params) -> str:
 
 
 def _industry(c: Constraint, v: dict, P: _Params) -> str:
-    terms = P(_terms(c.value))
+    needles = P(_needles(c.value))
     node = v["c"]
-    return (f"(any(t IN {terms} WHERE {node}.industry_norm CONTAINS (' ' + t)) "
-            f"OR any(t IN {terms} WHERE any(k IN {node}.categories WHERE k CONTAINS t)))")
+    # Categories are stored folded but unpadded, so pad them here for the same word-boundary test.
+    return (f"(any(t IN {needles} WHERE {node}.industry_norm CONTAINS t) "
+            f"OR any(t IN {needles} WHERE any(k IN {node}.categories WHERE (' ' + k + ' ') CONTAINS t)))")
 
 
 def _school(c: Constraint, v: dict, P: _Params) -> str:
@@ -114,6 +126,9 @@ CONDITIONS: dict[str, Callable[[Constraint, dict, _Params], str]] = {
     "founder_school": _staff,
     "degree": lambda c, v, P: _word_match(f"{v['e']}.degree_norm", c.value, P),
     "graduation_year": lambda c, v, P: _range(f"{v['e']}.to_year", c.value, P),
+    # Stored in months (the source data's unit); asked for in years.
+    "years_experience": lambda c, v, P: _range(f"{v['p']}.total_months",
+                                               [None if y is None else y * 12 for y in c.value], P),
     "location": lambda c, v, P: f"any(t IN {P(_terms(c.value))} WHERE {v['p']}.location_norm CONTAINS t)",
     "company_location": lambda c, v, P: f"any(t IN {P(_terms(c.value))} WHERE {v['c']}.location_norm CONTAINS t)",
 }

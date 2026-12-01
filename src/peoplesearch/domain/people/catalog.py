@@ -56,6 +56,8 @@ CATALOG = FieldCatalog.of(
     # ---- person: profile ----
     FieldSpec("location", Backend.GRAPH, "where the person is based (city, region, country)", (Op.MATCH,),
               (PERSON,), example='["berlin"]'),
+    FieldSpec("years_experience", Backend.GRAPH, "total years of work experience", (Op.RANGE,), (PERSON,),
+              example="[5, null]"),
     # ---- company ----
     FieldSpec("industry", Backend.GRAPH, "company industry/category keywords", (Op.MATCH,), (COMPANY,), example='["insurance"]'),
     FieldSpec("headcount", Backend.GRAPH, "company employee count range", (Op.RANGE,), (COMPANY,)),
