@@ -43,8 +43,13 @@ Work through these steps.
      a; b" request keeps that form, with its criteria joined by "; ". For keep, return the original
      text unchanged.
    - Criteria: short, self-contained, one condition each, alternatives ("A or B") kept inside one
-     criterion, each decidable from a single record.
-   - fields_used: the profile field names the criteria rely on.
+     criterion, each decidable from a single record. Write them in plain language about the
+     {entity}, the way a person reading a profile would check them ("currently works as an attorney",
+     "has worked at JPMorgan Chase"), never as field names, code or comparisons on raw fields. A
+     reader judges them from a readable summary of the record, not from its raw fields.
+   - Don't add conditions the original didn't ask for, and don't spell out every synonym: the reader
+     understands that "head of data" covers "Head of Data Science".
+   - fields_used: the profile field names the criteria rely on (for reviewers only).
 5. probe_terms: 3 to 8 short phrases (titles, industries, skills, names, synonyms) likely to appear
    word for word in matching records, for a keyword search that looks for candidates.
 
@@ -65,8 +70,14 @@ An earlier version was tested against the data and nothing matched:
   criteria: {criteria}
 A search found no record meeting all criteria among the {n} most likely candidates.
 How often each criterion failed on the closest candidates: {misses}
-Revise it so the data can satisfy it (for example, widen the criterion that always fails), keeping
-the same subject and use case, or choose drop if that isn't possible.
+The closest candidates found:
+{near}
+
+The combination is probably too rare in this dataset. Revise the request so the data can satisfy
+it, keeping its subject and use case: relax or remove the most restrictive secondary constraint
+(widen a range, broaden a category to its parent, accept past as well as current, drop a minor
+qualifier). Adding synonyms rarely helps, because the reader already accepts them. Choose drop if
+the subject itself is what's missing.
 """
 
 REPLACE = """You write benchmark search requests for a search engine over one fixed dataset of
@@ -85,11 +96,15 @@ records above satisfies. It should:
 - serve the same use case and audience as the removed request, and match its style, format and
   length (a short ask stays short; a "Find all ... matching: a; b" request keeps that form);
 - be a general search for a kind of {entity} (role, background, industry, size, history ...),
-  never a lookup of one record by name or by details that only one record has;
-- rely only on what records like these contain.
+  that several records in a dataset like this would plausibly match, never a lookup of one record
+  by name or by details only one record has;
+- stay as close to the removed request's topic as the records allow;
+- only include a location if the removed request had one, and rely only on what records like
+  these contain.
 
 Then give its hard criteria (short, self-contained, one condition each, decidable from a single
-record), the field names they rely on, and 3 to 8 probe_terms: short phrases likely to appear word
+record, in plain language about the {entity}, never as field names or code), the field names they
+rely on (for reviewers only), and 3 to 8 probe_terms: short phrases likely to appear word
 for word in matching records.
 
 Reply with JSON only:

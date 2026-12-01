@@ -13,6 +13,8 @@ Usage (from evals/):
       --out solvability/corpus_profile.md
 """
 
+from __future__ import annotations  # the Mac runs Python 3.9
+
 import argparse
 import json
 import re

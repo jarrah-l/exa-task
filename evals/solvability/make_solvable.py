@@ -25,6 +25,8 @@ Usage (from evals/):
   add --limit 10 for a pilot on the first 10 queries of each file (writes nothing to sets/).
 """
 
+from __future__ import annotations  # the Mac runs Python 3.9
+
 import argparse
 import hashlib
 import json
@@ -49,14 +51,18 @@ import prompts  # noqa: E402
 
 SET_VERSION = "solvable-v1"
 DEFAULT_ASSESS_MODEL = "openai/gpt-5@medium"
-DEFAULT_SCREEN_MODEL = "google/gemini-2.5-flash-lite"
+# The OpenRouter account enforces zero data retention, which 2.5 Flash-Lite has no endpoint for.
+DEFAULT_SCREEN_MODEL = "google/gemini-3.1-flash-lite"
 DEFAULT_CONFIRM_MODEL = "openai/gpt-5-mini@low"
 
 SCREEN_BATCH = 20
 PER_TERM_CANDIDATES = 15
 MAX_CANDIDATES = 80
 MAX_CONFIRMS = 6
-REPLACEMENT_SEEDS = 4
+# A replacement is written from records near the dropped query's topic (its last probe pool) plus
+# a few random ones, so it stays close to the original use case without copying one record.
+NEAR_SEEDS, RANDOM_SEEDS = 4, 2
+NEAR_MISS_CARDS = 3
 
 
 def load_jsonl(path) -> list[dict]:
@@ -140,7 +146,8 @@ class Solver:
                 pool.append(rid)
         return pool[:MAX_CANDIDATES]
 
-    def probe(self, entity: str, query: str, criteria: list[str], terms: list[str], extra: list[str] = ()) -> dict:
+    def probe(self, entity: str, query: str, criteria: list[str], terms: list[str], extra: list[str] = (),
+              need: int = 1) -> dict:
         pool = self.candidates(entity, query, terms, extra)
         yes, maybe = [], []
         for start in range(0, len(pool), SCREEN_BATCH):
@@ -162,11 +169,12 @@ class Solver:
             failed = [v.get("criterion", "?") for v in verdicts if v.get("verdict") != "met"]
             if verdicts and not failed:
                 confirmed.append(rid)
-                if len(confirmed) >= self.args.min_matches:
+                if len(confirmed) >= need:
                     break
             misses.update(failed)
+        near = [r for r in order if r not in confirmed] + [r for r in pool if r not in order]
         return {"pool": len(pool), "screened_in": len(set(yes + maybe)), "confirmed": confirmed,
-                "misses": dict(misses)}
+                "misses": dict(misses), "nearest": near[:10]}
 
     # ---- the per-query loop ----
 
@@ -181,36 +189,45 @@ class Solver:
             if a["action"] not in ("keep", "rewrite") or not a.get("criteria") or not a.get("query"):
                 trace.update(decision="drop", reason=a.get("reason", ""))
                 return trace
-            p = self.probe(q["entity_type"], a["query"], a["criteria"], a.get("probe_terms") or [])
+            p = self.probe(q["entity_type"], a["query"], a["criteria"], a.get("probe_terms") or [],
+                           need=self.args.min_matches)
             step["probe"] = p
             if len(p["confirmed"]) >= self.args.min_matches:
                 # A "keep" whose criteria needed a retry is really a rewrite of the request.
                 action = "kept" if a["action"] == "keep" and a["query"] == q["query"] else "rewritten"
                 trace.update(decision=action, reason=a.get("reason", ""), final=a, probe=p)
                 return trace
+            near = "\n\n".join(self.card(q["entity_type"], r) for r in p["nearest"][:NEAR_MISS_CARDS])
             feedback = prompts.RETRY_FEEDBACK.format(query=a["query"], criteria=json.dumps(a["criteria"]),
-                                                     n=p["pool"], misses=json.dumps(p["misses"]) or "none checked")
+                                                     n=p["pool"], misses=json.dumps(p["misses"]) if p["misses"] else "none got that far",
+                                                     near=near or "(none)")
         last = trace["attempts"][-1]["assessment"]
         trace.update(decision="drop", reason=f"no record matched after {self.args.attempts} attempt(s): "
                                               f"{last.get('reason', '')}")
         return trace
 
-    def replace(self, q: dict, why: str) -> dict | None:
+    def replace(self, q: dict, trace: dict) -> dict | None:
         entity = q["entity_type"]
         ids = sorted(self.records[entity])
+        # Records nearest the dropped query's topic: its last probe pool, or a keyword search if it never got probed.
+        probes = [s["probe"] for s in trace.get("attempts", []) if s.get("probe")]
+        near = probes[-1]["nearest"] if probes else [r for _, r in self.indexes[entity].top(q["query"], 10)]
         for round_ in range(self.args.attempts):
             rng = random.Random(f"{q['query_id']}:{round_}")
-            seeds = rng.sample(ids, REPLACEMENT_SEEDS)
+            seeds = near[round_ * NEAR_SEEDS:(round_ + 1) * NEAR_SEEDS]
+            seeds = seeds + [r for r in rng.sample(ids, RANDOM_SEEDS + len(seeds)) if r not in seeds][:NEAR_SEEDS + RANDOM_SEEDS - len(seeds)]
+            rng.shuffle(seeds)
             cards = "\n\n".join(f"[{i + 1}]\n{self.card(entity, rid)}" for i, rid in enumerate(seeds))
             reply = self.cache.call(self.llm, self.args.assess_model, prompts.REPLACE.format(
-                entity=entity, query=q["query"], reason=why, metadata=json.dumps(q.get("metadata") or {}),
+                entity=entity, query=q["query"], reason=trace["reason"], metadata=json.dumps(q.get("metadata") or {}),
                 n=len(seeds), cards=cards), "replace")
             if not reply.get("query") or not reply.get("criteria"):
                 continue
             seed_n = reply.get("seed")
             seed = [seeds[seed_n - 1]] if isinstance(seed_n, int) and 1 <= seed_n <= len(seeds) else []
-            p = self.probe(entity, reply["query"], reply["criteria"], reply.get("probe_terms") or [], extra=seed)
-            if len(p["confirmed"]) >= self.args.min_matches:
+            p = self.probe(entity, reply["query"], reply["criteria"], reply.get("probe_terms") or [], extra=seed,
+                           need=self.args.replacement_min_matches)
+            if len(p["confirmed"]) >= self.args.replacement_min_matches:
                 return {"reply": reply, "probe": p}
         return None
 
@@ -254,7 +271,9 @@ def main():
     parser.add_argument("--screen-model", default=DEFAULT_SCREEN_MODEL)
     parser.add_argument("--confirm-model", default=DEFAULT_CONFIRM_MODEL)
     parser.add_argument("--min-matches", type=int, default=1)
-    parser.add_argument("--attempts", type=int, default=2)
+    parser.add_argument("--replacement-min-matches", type=int, default=2,
+                        help="replacements must match several records, so they aren't lookups of their seed record")
+    parser.add_argument("--attempts", type=int, default=3)
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--max-usd", type=float, default=40.0)
     parser.add_argument("--limit", type=int, help="pilot: only the first N queries of each input; writes no sets")
@@ -276,7 +295,7 @@ def main():
         try:
             t = solver.resolve(q)
             if t["decision"] == "drop":
-                t["replacement"] = solver.replace(q, t["reason"])
+                t["replacement"] = solver.replace(q, t)
         except BudgetExceeded:
             raise
         except Exception as e:  # keep going; the query is reported as an error and left out
