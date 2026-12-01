@@ -393,7 +393,8 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
-    people, companies = load_people(args.people), load_companies(args.companies)
+    companies = load_companies(args.companies)
+    people = load_people(args.people, companies)
     llm = None if args.dry_run else OpenRouter(args.key_file, args.max_usd)
     if llm:
         llm.check_models([args.triage_model, args.screen_model, args.judge_model])

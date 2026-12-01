@@ -267,7 +267,9 @@ class Generator:
                          [criterion], {"kind": "all"})
 
     def role_seniority(self, n: int):
-        for role, criterion in self.sample_dict(ROLES, self.target(n)):
+        # Roles that already imply a level ("sales leaders", "founders") make redundant queries.
+        plain = {r: c for r, c in ROLES.items() if not r.endswith(("leaders", "managers")) and r not in ("founders", "investors")}
+        for role, criterion in self.sample_dict(plain, self.target(n)):
             level, level_criterion = self.pick(list(SENIORITY.items()))
             self.pending("text", "role_seniority", f"{level} {role}", [criterion, level_criterion], {"kind": "all"})
 

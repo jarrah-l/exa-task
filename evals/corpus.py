@@ -36,6 +36,7 @@ class Company:
     size_range: str
     employees_count: int | None
     founded_year: int | None
+    blurb: str = field(default="", repr=False)  # one line on what the company does, shown on its employees' cards
     card: str = field(default="", repr=False)
     screen_card: str = field(default="", repr=False)
 
@@ -66,8 +67,13 @@ def _unique(values) -> list[str]:
     return seen
 
 
-def load_people(path: str | Path) -> dict[str, Person]:
-    """One Person per real profile: duplicates of a LinkedIn URL are dropped (see person_aliases)."""
+def load_people(path: str | Path, companies: dict | None = None) -> dict[str, Person]:
+    """One Person per real profile: duplicates of a LinkedIn URL are dropped (see person_aliases).
+
+    With `companies`, each current job on the card also says what the employer does, when the employer
+    is in the company corpus. A person record only carries its employer's coarse industry label, which
+    is too little to judge "works in climate tech" or "at a fintech".
+    """
     people = {}
     seen_urls = set()
     with open(path) as f:
@@ -93,7 +99,7 @@ def load_people(path: str | Path) -> dict[str, Person]:
                 past_companies=[c for c in past_names if c not in current_names],
                 schools=_unique(e.get("institution_name") for e in (r.get("education") or [])),
             )
-            person.card = _person_card(r)
+            person.card = _person_card(r, companies or {})
             person.screen_card = _person_screen_card(r, person)
             people[person.id] = person
     return people
@@ -133,6 +139,9 @@ def load_companies(path: str | Path) -> dict[str, Company]:
                 employees_count=_to_int(r.get("employees_count")),
                 founded_year=_to_int(r.get("founded_year")),
             )
+            keywords = [k for k in (r.get("categories_and_keywords") or []) if isinstance(k, str)]
+            c.blurb = " ".join(filter(None, [(r.get("description") or "")[:180].strip(),
+                                             f"(keywords: {', '.join(keywords[:6])})" if keywords else ""]))
             c.card = _company_card(r, c)
             c.screen_card = _company_screen_card(r, c)
             companies[c.id] = c
@@ -155,7 +164,7 @@ def _sorted_positions(r: dict) -> list[dict]:
                   key=lambda e: (_is_current(e), _to_int(e.get("date_from_year")) or 0), reverse=True)
 
 
-def _person_card(r: dict, max_positions: int = 8, max_summary_chars: int = 600) -> str:
+def _person_card(r: dict, companies: dict, max_positions: int = 8, max_summary_chars: int = 600) -> str:
     lines = [
         f"Name: {r.get('full_name') or ''}",
         f"Location: {r.get('location_full') or ''}",
@@ -172,6 +181,9 @@ def _person_card(r: dict, max_positions: int = 8, max_summary_chars: int = 600) 
         )
         where = f"; in {e['location']}" if e.get("location") else ""
         lines.append(f"  - [{status}] {e.get('position_title')} at {e.get('company_name')} ({company_bits}); {when}{where}")
+        employer = companies.get(str(e.get("company_id"))) if _is_current(e) else None
+        if employer and employer.blurb:
+            lines.append(f"      about {employer.name}: {employer.blurb}")
     if r.get("education"):
         lines.append("Education:")
         for ed in r["education"]:

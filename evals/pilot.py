@@ -63,7 +63,8 @@ def main():
     args = parser.parse_args()
 
     rng = random.Random(args.seed)
-    people, companies = load_people(args.people), load_companies(args.companies)
+    companies = load_companies(args.companies)
+    people = load_people(args.people, companies)
     llm = OpenRouter(args.key_file, args.max_usd)
     pricing = llm.check_models([args.triage_model, args.judge_model, *args.screen_models, *args.score_models])
     print("models found; list prices per 1M tokens (in / out):")
