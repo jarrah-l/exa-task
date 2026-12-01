@@ -43,7 +43,7 @@ query, which can serve as a grading rubric.
 - `inferred_skills` is noisy (median 103 per person, includes words like "across"); not used as a filter.
 - 8,784 positions have a company name but no id; they are keyed by normalised name (`n:<name>`).
 
-## Duplicate profiles
+## 5. Duplicate profiles
 
 93 LinkedIn profiles appear under 2–3 person ids each (94 extra ids) with identical content. Ingest keeps
 the first id per `linkedin_url` and lists the others in the person's `duplicate_ids`, which results show
