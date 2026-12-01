@@ -65,4 +65,10 @@ Useful flags for `run_eval.py`:
 - `--drop-partial` scores only results the service didn't flag as relaxed.
 - `--send-type` passes `&type=person|company` so you can test retrieval with entity detection taken out of the picture.
 
+## Backend ablation
+
+`ablation.py` runs every set once per combination of retrieval backends (vector, lexical, graph: 7 combinations), using the service's `&backends=` parameter, and reports latency p50/p95, P@K and R@K per query group (each synthetic entity type × category, and each sample set) to `runs/ablation.md` and `runs/ablation.summary.json`. Each combination's run file (`runs/ablation-<combo>.jsonl`) can be pooled by `judge.py`, after which `ablation.py --rescore` re-scores without querying again.
+
+On the Mac, with only Docker, `./scripts/ablation.sh` (from the repo root) does all of it; add `--judge` to label the sample queries with the LLM judge and re-score.
+
 Labels live in `qrels/judgments.jsonl`, one line per (query, result). Derived rubrics live in `qrels/criteria.jsonl`. Both files are append-only and the latest line wins, so you can hand-correct a label by appending a line.

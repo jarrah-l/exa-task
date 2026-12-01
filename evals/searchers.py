@@ -27,6 +27,16 @@ class Result:
     type: str = "person"
     # True when the service relaxed the query's hard constraints to return something.
     partial: bool = False
+    # Ids of duplicate records the service merged into this one; a gold id among them counts as a hit.
+    aliases: tuple[str, ...] = ()
+
+    def key_for(self, entity_type: str, relevant: set[str] | None = None) -> str:
+        """The id this result is graded as. Wrong-type results keep their slot but can never be relevant."""
+        if self.type != entity_type:
+            return f"{self.type}:{self.id}"
+        if relevant and self.id not in relevant:
+            return next((a for a in self.aliases if a in relevant), self.id)
+        return self.id
 
 
 class HttpSearcher:
@@ -52,8 +62,9 @@ class HttpSearcher:
             person_id = r.get("id", r.get("person_id"))
             if person_id is None:
                 continue
+            aliases = tuple(str(a) for a in (r.get("display") or {}).get("duplicate_ids") or ())
             results.append(Result(id=str(person_id), score=float(r.get("score") or 0.0), type=r.get("type") or "person",
-                                  partial=bool(r.get("partial"))))
+                                  partial=bool(r.get("partial")), aliases=aliases))
         return results
 
 

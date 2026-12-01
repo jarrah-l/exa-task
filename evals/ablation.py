@@ -51,14 +51,20 @@ def percentile(values: list[float], pct: int) -> float | None:
     return quantiles(values, n=100, method="inclusive")[pct - 1]
 
 
-def run_combo(combo, queries, endpoint: str, k: int, send_type: bool, runs_dir: Path) -> list[dict]:
+def relevant_ids(query: dict, judgments: dict) -> set[str]:
+    if query.get("complete"):
+        return set(query["relevant_ids"])
+    return {rid for rid, rel in judgments.get(query["query_id"], {}).items() if rel}
+
+
+def run_combo(combo, queries, endpoint: str, k: int, send_type: bool, runs_dir: Path, judgments) -> list[dict]:
     searcher = HttpSearcher(endpoint, send_type=send_type, extra_params={"backends": ",".join(combo)})
     timed_search(searcher, "warm up", k, "person")  # first request pays for lazy loading; don't time it
     lines = []
     for q, _ in queries:
         results, latency_ms, error = timed_search(searcher, q["query"], k, q["entity_type"])
-        # Same convention as run_eval: wrong-type results keep their slot but can never be relevant.
-        ranked = [r.id if r.type == q["entity_type"] else f"{r.type}:{r.id}" for r in results]
+        relevant = relevant_ids(q, judgments)
+        ranked = [r.key_for(q["entity_type"], relevant) for r in results]
         lines.append({"query_id": q["query_id"], "query": q["query"], "entity_type": q["entity_type"],
                       "ranked": ranked, "partial": [], "latency_ms": round(latency_ms, 1), "error": error})
     with open(runs_dir / f"ablation-{combo_name(combo)}.jsonl", "w") as f:
@@ -67,6 +73,8 @@ def run_combo(combo, queries, endpoint: str, k: int, send_type: bool, runs_dir: 
 
 
 def summarise(queries, run_lines: list[dict], ks: list[int], judgments) -> dict:
+    # Without any labels, judged@K only reflects how often a run returned nothing; leave it out.
+    metrics = ("P@{k}", "R@{k}", "judged@{k}") if judgments else ("P@{k}", "R@{k}")
     by_id = {line["query_id"]: line for line in run_lines}
     groups = defaultdict(list)
     for q, set_name in queries:
@@ -74,7 +82,7 @@ def summarise(queries, run_lines: list[dict], ks: list[int], judgments) -> dict:
         if line is None:
             continue
         row = score_query(q, line["ranked"], set(), ks, judgments)
-        row["latency_ms"], row["error"] = line["latency_ms"], line["error"]
+        row["latency_ms"], row["error"], row["empty"] = line["latency_ms"], line["error"], not line["ranked"]
         groups[group_of(q, set_name)].append(row)
         if q.get("source") == "synthetic" and q["category"] != "no_answer":
             groups["synthetic (all answerable)"].append(row)
@@ -85,12 +93,13 @@ def summarise(queries, run_lines: list[dict], ks: list[int], judgments) -> dict:
         latencies = [r["latency_ms"] for r in rows]
         s = {"queries": len(rows), "errors": sum(r["error"] is not None for r in rows),
              "p50_ms": percentile(latencies, 50), "p95_ms": percentile(latencies, 95),
-             "over_1s": sum(v > 1000 for v in latencies)}
+             "over_1s": sum(v > 1000 for v in latencies),
+             "empty": mean_or_none(r["empty"] for r in rows)}
         no_answer = [r for r in rows if r["category"] == "no_answer"]
         if no_answer:
             s["correctly_empty"] = mean_or_none(r["correctly_empty"] for r in no_answer)
         for k in ks:
-            for metric in (f"P@{k}", f"R@{k}", f"judged@{k}"):
+            for metric in (m.format(k=k) for m in metrics):
                 value = mean_or_none(r.get(metric) for r in rows)
                 if value is not None:
                     s[metric] = value
@@ -112,7 +121,7 @@ def markdown(summary: dict, ks: list[int]) -> str:
         rows = {c: summary[c].get(group) for c in summary}
         sample = next(r for r in rows.values() if r)
         lines += [f"## {group} ({sample['queries']} queries)", ""]
-        cols = ["p50 ms", "p95 ms"] + [m for k in ks for m in (f"P@{k}", f"R@{k}")]
+        cols = ["p50 ms", "p95 ms", "empty"] + [m for k in ks for m in (f"P@{k}", f"R@{k}")]
         if any("correctly_empty" in r for r in rows.values() if r):
             cols.append("correctly empty")
         if any(f"judged@{ks[0]}" in r for r in rows.values() if r):
@@ -121,7 +130,7 @@ def markdown(summary: dict, ks: list[int]) -> str:
         for combo, r in rows.items():
             if not r:
                 continue
-            cells = [fmt(r["p50_ms"]), fmt(r["p95_ms"])]
+            cells = [fmt(r["p50_ms"]), fmt(r["p95_ms"]), fmt(r["empty"], pct=True)]
             cells += [fmt(r.get(m)) for k in ks for m in (f"P@{k}", f"R@{k}")]
             if "correctly empty" in cols:
                 cells.append(fmt(r.get("correctly_empty"), pct=True))
@@ -158,7 +167,7 @@ def main():
             run_lines = load_jsonl(runs_dir / f"ablation-{name}.jsonl")
         else:
             print(f"running {name} over {len(queries)} queries...", flush=True)
-            run_lines = run_combo(combo, queries, args.endpoint, max_k, args.send_type, runs_dir)
+            run_lines = run_combo(combo, queries, args.endpoint, max_k, args.send_type, runs_dir, judgments)
         summary[name] = summarise(queries, run_lines, args.k, judgments)
         overall = summary[name]["all queries"]
         print(f"  {name:22s} p50 {overall['p50_ms']:.0f} ms  p95 {overall['p95_ms']:.0f} ms  "
