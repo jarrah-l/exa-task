@@ -42,6 +42,14 @@ class Settings(BaseSettings):
     # How long the pipeline waits for the LLM plan before falling back to the rule-based plan.
     llm_deadline_ms: int = 650
 
+    # --- verification: a cross-encoder rescoring the fused top candidates against the query ---
+    verify_enabled: bool = False  # requests can override with ?verify=
+    verify_model: str = "mongodb/rerank-3-lite"
+    verify_depth: int = 50  # fused candidates rescored
+    verify_weight: float = 0.5  # share of the blended score taken from the verifier
+    # Whole-request latency budget; the verifier gets what parsing and retrieval left over.
+    total_deadline_ms: int = 900
+
     # --- search -----------------------------------------------------------
     default_k: int = 25
     max_graph_candidates: int = 2000

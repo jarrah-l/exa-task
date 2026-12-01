@@ -13,7 +13,7 @@ from .catalog import FieldCatalog
 from .domain import Domain
 from .interfaces import GraphHit, TextHit
 from .plan import Constraint, Op
-from .ranking import RankWeights, fuse
+from .ranking import Fused, RankWeights, fuse
 from .results import Evidence, Result
 from .routing import ExecutionPlan
 from .text import make_snippet
@@ -23,6 +23,15 @@ from .text import make_snippet
 TEXT_OVERFETCH = 8
 # Longest ranked lists kept in a debug trace; deeper ranks rarely matter and bloat the payload.
 TRACE_DEPTH = 200
+
+
+@dataclass
+class Retrieval:
+    """Fused candidates, best first, before the cut to k (so a verifier can rescore them)."""
+
+    fused: list[Fused]
+    notes: list[str] = field(default_factory=list)
+    timings_ms: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -57,6 +66,12 @@ class Executor:
         self.weights = weights
 
     def run(self, ex: ExecutionPlan, k: int) -> ExecutionResult:
+        """Retrieve and finish in one go (no verification)."""
+        return self.finish(ex, self.retrieve(ex, k), k)
+
+    def retrieve(self, ex: ExecutionPlan, k: int, depth: int = 0) -> Retrieval:
+        """Run expansions, graph and text search and fuse. Keeps ``max(k, depth)`` candidates."""
+        keep = max(k, depth)
         timer = _Timer()
         notes = list(ex.notes)
         entity = self.domain.entity(ex.target)
@@ -68,7 +83,7 @@ class Executor:
             graph_constraints = list(ex.graph) + [self._expand(c, ex, notes) for c in ex.expansions]
         if not graph_constraints and not ex.text_query:
             notes.append("Nothing in the query can be served by the enabled backends.")
-            return ExecutionResult([], notes, timer.timings)
+            return Retrieval([], notes, timer.timings)
 
         graph_hits: list[GraphHit] | None = None
         # With only soft constraints the graph cannot filter, only boost; text then picks candidates.
@@ -81,7 +96,7 @@ class Executor:
                          lists={"graph": [_graph_hit(g) for g in graph_hits[:TRACE_DEPTH]]})
             if not graph_hits and graph_filters:
                 notes.append("No matches for the required constraints.")
-                return ExecutionResult([], notes, timer.timings)
+                return Retrieval([], notes, timer.timings)
         if not graph_filters and not ex.text_query and graph_constraints:
             graph_filters = True  # nothing else to rank by
 
@@ -95,7 +110,7 @@ class Executor:
                 text_hits = self.domain.text.search(
                     entity.collection,
                     ex.text_query,
-                    limit=k * TEXT_OVERFETCH,
+                    limit=keep * TEXT_OVERFETCH,
                     restrict_ids=restrict,
                     where=" AND ".join(f"({w})" for w in wheres) or None,
                     mode=ex.text_mode,
@@ -106,12 +121,18 @@ class Executor:
             trace.record("fuse", graph_filters=graph_filters, total=len(fused), k=k,
                          lists={"fused": [{"id": f.id, "score": round(f.score, 6), "breakdown": f.breakdown}
                                           for f in fused[:TRACE_DEPTH]]})
-            fused = fused[:k]
+        return Retrieval(fused[:keep], notes, timer.timings)
+
+    def finish(self, ex: ExecutionPlan, retrieval: Retrieval, k: int) -> ExecutionResult:
+        """Cut the (possibly reordered) candidates to ``k`` and describe only those."""
+        timer = _Timer()
+        with timer("describe"):
+            fused = retrieval.fused[:k]
             cards = self.domain.graph.describe(ex.target, [f.id for f in fused])
             results = [self._to_result(f, ex, cards.get(f.id, {})) for f in fused]
         if trace.active():
             self._trace_names(ex.target)
-        return ExecutionResult(results, notes, timer.timings)
+        return ExecutionResult(results, retrieval.notes, {**retrieval.timings_ms, **timer.timings})
 
     # ------------------------------------------------------------------ stages
 

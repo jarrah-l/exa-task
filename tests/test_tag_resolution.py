@@ -109,8 +109,12 @@ def test_pipeline_runs_tag_resolution(tmp_path):
             return _plan(("employer_industry", ["restaurants"]))
 
     class Exec:
-        def run(self, ex, k):
+        def retrieve(self, ex, k, depth=0):
             seen["graph"] = ex.graph
+            from peoplesearch.core.executor import Retrieval
+            return Retrieval([])
+
+        def finish(self, ex, retrieval, k):
             from peoplesearch.core.executor import ExecutionResult
             return ExecutionResult([])
 
