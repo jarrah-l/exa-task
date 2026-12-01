@@ -77,10 +77,11 @@ def cache_key(query: dict) -> tuple[str, str]:
     return query["query"], query["entity_type"]
 
 
-def run_combo(combo, queries, endpoint: str, k: int, send_type: bool, runs_dir: Path, fresh: bool) -> list[dict]:
-    path = runs_dir / f"ablation-{combo_name(combo)}.jsonl"
+def run_combo(combo, queries, endpoint: str, k: int, send_type: bool, runs_dir: Path, fresh: bool,
+              tag: str = "ablation", params: dict | None = None) -> list[dict]:
+    path = runs_dir / f"{tag}-{combo_name(combo)}.jsonl"
     cached = {} if fresh else {cache_key(line): line for line in load_jsonl(path) if not line.get("error")}
-    searcher = HttpSearcher(endpoint, send_type=send_type, extra_params={"backends": ",".join(combo)})
+    searcher = HttpSearcher(endpoint, send_type=send_type, extra_params={**(params or {}), "backends": ",".join(combo)})
     aliases = load_aliases()
     lines, misses = [], 0
     for q, _ in queries:
@@ -265,9 +266,19 @@ def main():
     parser.add_argument("--send-type", action="store_true", help="pass each query's entity type (&type=)")
     parser.add_argument("--label", default="", help="free text stored in the summary, e.g. the embedder used")
     parser.add_argument("--fresh", action="store_true", help="ignore cached results and query everything again")
+    parser.add_argument("--tag", default="ablation",
+                        help="names the run files and report, so runs against another branch or server keep their own cache")
+    parser.add_argument("--param", action="append", default=[], metavar="KEY=VALUE",
+                        help="extra query parameter sent on every search, e.g. verify=true (repeatable)")
+    parser.add_argument("--templates", nargs="+", help="only queries with these templates (plus any --queries)")
+    parser.add_argument("--queries", nargs="+", help="only these query texts (plus any --templates)")
     args = parser.parse_args()
 
     queries = [(q, Path(path).stem) for path in args.sets for q in load_jsonl(path)]
+    if args.templates or args.queries:
+        queries = [(q, s) for q, s in queries
+                   if q.get("template") in (args.templates or ()) or q["query"] in (args.queries or ())]
+    params = dict(p.split("=", 1) for p in args.param)
     combos = [tuple(c.split("+")) for c in args.combos] if args.combos else COMBOS
     judgments = load_judgments(args.qrels)
     runs_dir = HERE / "runs"
@@ -279,11 +290,12 @@ def main():
     for combo in combos:
         name = combo_name(combo)
         if args.rescore:
-            saved = {cache_key(line): line for line in load_jsonl(runs_dir / f"ablation-{name}.jsonl")}
+            saved = {cache_key(line): line for line in load_jsonl(runs_dir / f"{args.tag}-{name}.jsonl")}
             run_lines = [{**saved[cache_key(q)], "query_id": q["query_id"]} for q, _ in queries if cache_key(q) in saved]
         else:
             print(f"running {name} over {len(queries)} queries...", flush=True)
-            run_lines = run_combo(combo, queries, args.endpoint, max_k, args.send_type, runs_dir, args.fresh)
+            run_lines = run_combo(combo, queries, args.endpoint, max_k, args.send_type, runs_dir, args.fresh,
+                                  args.tag, params)
         summary[name] = summarise(queries, run_lines, args.k, judgments)
         per_combo[name] = score_rows(queries, run_lines, args.k, judgments)
         overall = summary[name]["all queries"]
@@ -291,12 +303,12 @@ def main():
               f"errors {overall['errors']}", flush=True)
 
     ex = examples(per_combo, judgments, min(args.k))
-    with open(runs_dir / "ablation.summary.json", "w") as f:
-        json.dump({"label": args.label, "k": args.k, "judgments": sum(len(v) for v in judgments.values()),
+    with open(runs_dir / f"{args.tag}.summary.json", "w") as f:
+        json.dump({"label": args.label, "params": params, "k": args.k, "judgments": sum(len(v) for v in judgments.values()),
                    "seconds": round(time.perf_counter() - started, 1), "summary": summary, "examples": ex}, f, indent=2)
-    (runs_dir / "ablation.md").write_text(markdown(summary, args.k) + "\n" + examples_markdown(ex))
+    (runs_dir / f"{args.tag}.md").write_text(markdown(summary, args.k) + "\n" + examples_markdown(ex))
     print(f"took {time.perf_counter() - started:.0f}s")
-    print(f"\nwrote {runs_dir / 'ablation.summary.json'} and {runs_dir / 'ablation.md'}")
+    print(f"\nwrote {runs_dir / (args.tag + '.summary.json')} and {runs_dir / (args.tag + '.md')}")
 
 
 if __name__ == "__main__":
