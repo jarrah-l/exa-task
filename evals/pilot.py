@@ -178,6 +178,22 @@ def main():
     for model, recall, missed, keep, per_k, _ in rows:
         print(f"{model:40s} {recall:7.1%} {missed:18d} {keep:10.1%} {per_k:13.4f}")
 
+    # Union of two chat screeners: keep a record if either keeps it. Free, from the cached verdicts.
+    if len(args.screen_models) > 1:
+        print(f"\n{'union of two screeners':60s} {'recall':>7s} {'keep rate':>10s}")
+        for n, a in enumerate(args.screen_models):
+            for b in args.screen_models[n + 1:]:
+                kept_rel = total_rel = kept_rand = n_rand = 0
+                for name, q, criteria, top, rand in pilot:
+                    va, vb = labeller.screen(q, criteria, top + rand, model=a), labeller.screen(q, criteria, top + rand, model=b)
+                    kept = {i for i in top + rand if va.get(i, "maybe") != "no" or vb.get(i, "maybe") != "no"}
+                    relevant = {i for i in top + rand if labeller.judgments.get((q["query_id"], i))}
+                    kept_rel += len(relevant & kept)
+                    total_rel += len(relevant)
+                    kept_rand += len(kept & set(rand))
+                    n_rand += len(rand)
+                print(f"{a + ' + ' + b:60s} {kept_rel / max(total_rel, 1):7.1%} {kept_rand / max(n_rand, 1):10.1%}")
+
     if score_rows:
         print(f"\n{'scorer':40s} {'recall target':>13s} {'threshold':>10s} {'keep rate':>10s} {'$ / 1k pairs':>13s}")
         for spec, at, per_k, _ in score_rows:

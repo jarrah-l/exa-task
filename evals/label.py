@@ -226,7 +226,9 @@ class Labeller:
             reply = self.llm.json_call(model, SCREEN_PROMPT.format(
                 entity=q["entity_type"], cards=cards, query=q["query"], criteria=bullet(criteria), n=len(batch)),
                 stage=f"screen:{variant}")
-            said = [str(v).strip().lower() for v in (reply.get("verdicts") or [])]
+            # Some models reply with the bare list instead of {"verdicts": [...]}.
+            listed = reply if isinstance(reply, list) else (reply.get("verdicts") or [])
+            said = [str(v).strip().lower() for v in listed]
             # A missing or garbled verdict counts as maybe: losing a true answer costs more than a second look.
             rows = [{"id": i, "verdict": said[n] if n < len(said) and said[n] in ("yes", "no") else "maybe"}
                     for n, i in enumerate(batch)]

@@ -1,7 +1,7 @@
 """A small OpenRouter client for the labelling scripts: JSON replies, retries, and running cost per stage.
 
 Model names may carry a reasoning effort after an @, e.g. "openai/gpt-5-mini@low". It is sent as
-OpenRouter's `reasoning.effort`; without one, no reasoning parameter is sent.
+OpenRouter's `reasoning.effort`; "@off" turns reasoning off; without one, no reasoning parameter is sent.
 
 Besides chat models it calls two scoring APIs that return a number instead of text:
   decide()  OpenRouter's decisions API (TypeSafe's Jev): P(true) for yes/no questions about one record.
@@ -70,7 +70,10 @@ class OpenRouter:
         model, _, effort = spec.partition("@")
         body = {"model": model, "messages": [{"role": "user", "content": prompt}],
                 "response_format": {"type": "json_object"}, "usage": {"include": True}}
-        if effort:
+        if effort == "off":
+            # For models that reason by default (e.g. DeepSeek): reasoning tokens are most of their cost.
+            body["reasoning"] = {"enabled": False}
+        elif effort:
             body["reasoning"] = {"effort": effort}
         data = json.dumps(body).encode()
         for attempt in range(retries):
