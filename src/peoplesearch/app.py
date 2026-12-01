@@ -14,6 +14,7 @@ from peoplesearch.core.parsing import LLMParser, SpeculativeParser
 from peoplesearch.core.pipeline import SearchPipeline
 from peoplesearch.core.routing import route
 from peoplesearch.domain.people import build_domain
+from peoplesearch.infra.disk_cache import DiskCache
 from peoplesearch.infra.embedders import make_embedder
 from peoplesearch.infra.lance_store import LanceTextStore
 from peoplesearch.infra.neo4j_client import Neo4jClient
@@ -42,7 +43,8 @@ def make_llm_parser(settings: Settings, domain) -> LLMParser | None:
         if providers:
             extra["provider"] = {"order": providers, "allow_fallbacks": True}
         extra["reasoning"] = {"effort": "low"}  # reasoning models: keep thinking short, we need speed
-    return LLMParser(domain, client, settings.llm_model, extra_body=extra)
+    return LLMParser(domain, client, settings.llm_model, extra_body=extra,
+                     disk_cache=DiskCache(settings.api_cache_path, "llm_plans"))
 
 
 def build_pipeline(settings: Settings) -> SearchPipeline:
