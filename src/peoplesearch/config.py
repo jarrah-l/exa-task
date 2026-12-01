@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     # --- search -----------------------------------------------------------
     default_k: int = 25
     max_graph_candidates: int = 2000
+    # TAGS fields (company industry/categories): a phrase matches vocabulary values at cosine >= tag_tau,
+    # at most tag_limit values per field.
+    tag_tau: float = 0.6
+    tag_limit: int = 300
     # Retrieval systems searches may use: any of vector, lexical, graph (comma separated), or "all".
     # Requests can override this with ?backends=. Mainly for ablations.
     backends: str = "all"

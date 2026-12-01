@@ -12,6 +12,7 @@ from peoplesearch.core.backends import Backends
 from peoplesearch.core.executor import Executor
 from peoplesearch.core.parsing import LLMParser, SpeculativeParser
 from peoplesearch.core.pipeline import SearchPipeline
+from peoplesearch.core.resolution import TagResolver
 from peoplesearch.core.routing import route
 from peoplesearch.domain.people import build_domain
 from peoplesearch.infra.disk_cache import DiskCache
@@ -58,4 +59,5 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
     parser = SpeculativeParser(domain.rule_parser, make_llm_parser(settings, domain), settings.llm_deadline_ms,
                                on_fast_plan=warm_text_query)
     executor = Executor(domain, max_graph_candidates=settings.max_graph_candidates)
-    return SearchPipeline(domain, parser, executor, Backends.parse(settings.backends))
+    tags = TagResolver(domain.catalog, domain.vocabs, domain.text.embed_queries, settings.tag_tau, settings.tag_limit)
+    return SearchPipeline(domain, parser, executor, Backends.parse(settings.backends), tags)

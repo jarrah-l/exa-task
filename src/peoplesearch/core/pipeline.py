@@ -16,6 +16,7 @@ from .backends import Backends
 from .domain import Domain
 from .executor import Executor
 from .interfaces import QueryParser
+from .resolution import TagResolver
 from .results import SearchResponse
 from .routing import route
 
@@ -24,10 +25,12 @@ SPARSE_FIELD = 0.9
 
 
 class SearchPipeline:
-    def __init__(self, domain: Domain, parser: QueryParser, executor: Executor, backends: Backends = Backends()):
+    def __init__(self, domain: Domain, parser: QueryParser, executor: Executor, backends: Backends = Backends(),
+                 tags: TagResolver | None = None):
         self.domain = domain
         self.parser = parser
         self.executor = executor
+        self.tags = tags  # resolves TAGS constraints against corpus vocabularies
         self.backends = backends  # default for requests that don't choose their own
 
     async def search(
@@ -46,6 +49,8 @@ class SearchPipeline:
         plan = await self.parser.parse(query, target)
         t_parse = time.perf_counter()
         plan = self.domain.resolver.resolve(plan)
+        if self.tags:
+            plan = await run_in_threadpool(self.tags.resolve, plan)
         trace.record("resolve", plan=plan.model_dump(mode="json"))
         ex = route(plan, self.domain.catalog, backends)
         ex.notes.extend(self._coverage_notes(plan))

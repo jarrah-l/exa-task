@@ -12,6 +12,7 @@ from typing import Any, Callable, Sequence
 from .catalog import FieldCatalog
 from .interfaces import GraphStore, QueryParser, Resolver, TextStore
 from .plan import Constraint
+from .vocab import VocabIndex
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,9 @@ class Domain:
     # Share of each entity type with a value for a field, keyed (entity, field) and measured on the
     # data. Lets the core explain results that strict filters on sparse fields leave out.
     field_coverage: dict[tuple[str, str], float] = field(default_factory=dict)
+
+    # Value vocabularies for TAGS fields, by name (see core.vocab); resolution skips any that are missing.
+    vocabs: dict[str, VocabIndex] = field(default_factory=dict)
 
     def entity(self, name: str | None) -> EntitySpec:
         return self.entities.get(name or self.default_target) or self.entities[self.default_target]

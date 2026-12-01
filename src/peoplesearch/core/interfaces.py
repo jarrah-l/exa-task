@@ -61,6 +61,9 @@ class TextStore(Protocol):
     def prefetch(self, texts: Sequence[str]) -> None:
         """Start embedding upcoming query texts in the background, so later searches don't wait."""
 
+    def embed_queries(self, texts: Sequence[str]) -> np.ndarray:
+        """Query vectors for several texts in a single (cached) embedding call, one row per text."""
+
     def fetch(self, collection: str, ids: Sequence[str]) -> list[TextHit]:
         """The stored chunks of the given entities (unscored)."""
 

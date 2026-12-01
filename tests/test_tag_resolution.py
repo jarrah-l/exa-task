@@ -1,0 +1,124 @@
+"""TAGS resolution: vocabulary search, batched embedding, fallbacks, the Cypher clause and pipeline wiring."""
+
+import asyncio
+import json
+
+import numpy as np
+
+from peoplesearch.core import trace
+from peoplesearch.core.domain import Domain
+from peoplesearch.core.plan import Constraint, Op, QueryPlan
+from peoplesearch.core.pipeline import SearchPipeline
+from peoplesearch.core.resolution import TagResolver
+from peoplesearch.core.vocab import VocabIndex
+from peoplesearch.domain.people.catalog import CATALOG
+from peoplesearch.domain.people.graph import compile_company_query, compile_person_query
+
+# Three orthogonal axes: "ai", "bank", "food". Values sit at known angles from them.
+AXES = {"artificial intelligence": [1, 0, 0], "banking": [0, 1, 0], "restaurants": [0, 0, 1]}
+VALUES = [("machine learning", [0.8, 0.6, 0]), ("ai", [1, 0, 0]), ("fintech", [0.1, 0.9, 0.2]),
+          ("pizza", [0, 0.1, 1]), ("robotics", [0.5, 0.0, 0.85])]
+
+
+def _unit(v):
+    v = np.array(v, dtype=np.float32)
+    return v / np.linalg.norm(v)
+
+
+def write_vocab(tmp_path, name="company_tags"):
+    d = tmp_path / "vocab"
+    d.mkdir()
+    (d / f"{name}.values.json").write_text(json.dumps([{"value": v, "count": i + 1} for i, (v, _) in enumerate(VALUES)]))
+    np.save(d / f"{name}.npy", np.stack([_unit(x) for _, x in VALUES]))
+    return VocabIndex.for_index_dir(tmp_path, name)
+
+
+class FakeEmbed:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, texts):
+        self.calls.append(list(texts))
+        return np.stack([_unit(AXES[t]) for t in texts])
+
+
+def _plan(*pairs):
+    return QueryPlan(query="q", constraints=[Constraint(field=f, op=Op.MATCH, value=v) for f, v in pairs])
+
+
+def test_match_orders_thresholds_and_caps(tmp_path):
+    vocab = write_vocab(tmp_path)
+    hits = vocab.match(_unit([1, 0, 0]), tau=0.6, limit=10)
+    assert [h[0] for h in hits] == ["ai", "machine learning"]
+    assert hits[0][1] > hits[1][1] >= 0.6 and hits[0][2] == 2  # count carried through
+    assert [h[0] for h in vocab.match(_unit([1, 0, 0]), tau=0.6, limit=1)] == ["ai"]
+    assert vocab.match(_unit([0, 0, 1]), tau=0.999, limit=5) == []
+
+
+def test_missing_vocab_is_unavailable(tmp_path):
+    vocab = VocabIndex.for_index_dir(tmp_path, "company_tags")
+    assert not vocab.available and vocab.match(_unit([1, 0, 0]), 0.0, 5) == []
+
+
+def test_resolution_batches_one_embedding_call_and_unions(tmp_path):
+    embed = FakeEmbed()
+    resolver = TagResolver(CATALOG, {"company_tags": write_vocab(tmp_path)}, embed, tau=0.6, limit=300)
+    plan = _plan(("employer_industry", ["artificial intelligence", "banking"]), ("employer_industry", ["artificial intelligence"]),
+                 ("title", ["engineer"]))
+    with trace.tracing() as t:
+        resolver.resolve(plan)
+    assert len(embed.calls) == 1 and embed.calls[0] == ["artificial intelligence", "banking"]
+    assert plan.constraints[0].resolved == ["ai", "fintech", "machine learning"]  # best similarity first
+    assert plan.constraints[1].resolved == ["ai", "machine learning"]
+    assert plan.constraints[2].resolved is None
+    event = next(e for e in t.events if e["stage"] == "resolve.tags")
+    assert event["phrases"][0]["top"][0]["value"] == "ai"
+
+
+def test_unavailable_or_no_match_falls_back_with_note(tmp_path):
+    embed = FakeEmbed()
+    plan = _plan(("industry", ["banking"]))
+    TagResolver(CATALOG, {"company_tags": VocabIndex.for_index_dir(tmp_path, "company_tags")}, embed).resolve(plan)
+    assert plan.constraints[0].resolved is None and plan.notes and not embed.calls
+
+    plan = _plan(("industry", ["banking"]))
+    TagResolver(CATALOG, {"company_tags": write_vocab(tmp_path)}, embed, tau=0.999).resolve(plan)
+    assert plan.constraints[0].resolved is None and "banking" in plan.notes[0]
+
+
+def test_cypher_exact_when_resolved_else_keywords():
+    resolved = Constraint(field="industry", op=Op.MATCH, value=["ai"], resolved=["ai", "machine learning"])
+    cypher, params = compile_company_query([resolved], 10)
+    assert "any(t IN c.tags WHERE t IN $p0)" in cypher and params["p0"] == ["ai", "machine learning"]
+    cypher, _ = compile_company_query([Constraint(field="industry", op=Op.MATCH, value=["ai"])], 10)
+    assert "industry_norm CONTAINS" in cypher and ".tags" not in cypher
+    cypher, _, _ = compile_person_query(
+        [Constraint(field="employer_industry", op=Op.MATCH, value=["ai"], resolved=["ai"])], 10)
+    assert ".tags WHERE t IN" in cypher
+
+
+def test_pipeline_runs_tag_resolution(tmp_path):
+    embed = FakeEmbed()
+    resolver = TagResolver(CATALOG, {"company_tags": write_vocab(tmp_path)}, embed)
+    seen = {}
+
+    class Parser:
+        name = "p"
+
+        async def parse(self, query, target=None):
+            return _plan(("employer_industry", ["restaurants"]))
+
+    class Exec:
+        def run(self, ex, k):
+            seen["graph"] = ex.graph
+            from peoplesearch.core.executor import ExecutionResult
+            return ExecutionResult([])
+
+    class Res:
+        def resolve(self, plan):
+            return plan
+
+    domain = Domain(name="d", catalog=CATALOG, entities={}, default_target="person", graph=None, text=None,
+                    rule_parser=None, resolver=Res())
+    resp = asyncio.run(SearchPipeline(domain, Parser(), Exec(), tags=resolver).search("q"))
+    assert resp.plan.constraints[0].resolved == ["pizza", "robotics"] and len(embed.calls) == 1

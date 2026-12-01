@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
 
 from peoplesearch.core import trace
+from peoplesearch.core.catalog import FieldKind
 from peoplesearch.core.interfaces import GraphHit
 from peoplesearch.core.plan import Constraint, Op, Temporal
 from peoplesearch.core.results import Evidence
@@ -69,10 +70,17 @@ def _employer(c: Constraint, v: dict, P: _Params) -> str:
 
 
 def _industry(c: Constraint, v: dict, P: _Params) -> str:
+    if c.resolved:  # exact match on corpus tag values chosen by embedding nearest neighbour
+        return f"any(t IN {v['c']}.tags WHERE t IN {P(c.resolved)})"
     terms = P(_terms(c.value))
     node = v["c"]
     return (f"(any(t IN {terms} WHERE {node}.industry_norm CONTAINS (' ' + t)) "
             f"OR any(t IN {terms} WHERE any(k IN {node}.categories WHERE k CONTAINS t)))")
+
+
+def _is_tags(c: Constraint) -> bool:
+    spec = CATALOG.get(c.field)
+    return spec is not None and spec.kind is FieldKind.TAGS
 
 
 def _school(c: Constraint, v: dict, P: _Params) -> str:
@@ -217,7 +225,8 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
 
     # Anchor the query on the most selective group (one naming specific entities), so Neo4j starts
     # from an index seek on those companies/schools instead of scanning every person.
-    groups.sort(key=lambda g: not any(c.resolved for c in g.constraints))
+    # (Resolved tag lists are not index seeks, so they don't anchor.)
+    groups.sort(key=lambda g: not any(c.resolved and not _is_tags(c) for c in g.constraints))
     lines: list[str] = []
     carried: list[str] = []
     for i, g in enumerate(groups):
