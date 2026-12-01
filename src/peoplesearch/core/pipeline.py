@@ -63,6 +63,12 @@ class SearchPipeline:
         note = self.tags.hints(query, target) if use_hints and self.tags else None
         plan = await (self.parser.parse(query, target, hints=note) if note else self.parser.parse(query, target))
         t_parse = time.perf_counter()
+        # Start embedding the plan's text query now, so it overlaps tag resolution (its own embedding
+        # call) instead of following it: on a cold cache they were two serial ~400 ms calls.
+        prefetch = getattr(self.domain.text, "prefetch", None)
+        text_query = route(plan, self.domain.catalog, backends).text_query if prefetch else None
+        if text_query:
+            prefetch([text_query])
         plan = self.domain.resolver.resolve(self.synonyms.expand(plan))
         if self.tags:
             plan = await run_in_threadpool(self.tags.resolve, plan)
