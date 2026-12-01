@@ -33,8 +33,8 @@ KIND_INSTRUCTIONS: dict[FieldKind, str] = {
                       "clearly states one. Otherwise leave the field out.",
     FieldKind.TAGS: "Give one or more short descriptive phrases for the category, spelling out abbreviations and "
                     "omitting generic head nouns like 'companies' or 'startups' (the user's 'ai' becomes "
-                    "'artificial intelligence'). One phrase per concept: 'fintech and financial services' is "
-                    "['financial technology', 'financial services'].",
+                    "'artificial intelligence'). One phrase per concept: 'toys and games' is "
+                    "['toys', 'games'].",
     FieldKind.NUMBER: "Ranges [min, max], null for an open end. Vague words ('experienced', 'large', "
                       "'early-stage') become soft ranges (required=false) based on the data's spread where shown.",
     FieldKind.PLACE: "Places as the user wrote them.",
