@@ -24,12 +24,12 @@ import time
 from pathlib import Path
 
 from corpus import load_companies, load_people
-from label import (DEFAULT_JUDGE_MODEL, DEFAULT_TRIAGE_MODEL, SCREEN_BATCH, Labeller, load_jsonl, needs_label)
+from label import DEFAULT_JUDGE_MODEL, DEFAULT_TRIAGE_MODEL, SCREEN_BATCH, Labeller, load_jsonl, needs_label
 from llm import BudgetExceeded, OpenRouter
 from searchers import _Bm25Index
 
 HERE = Path(__file__).parent
-DEFAULT_SCREENERS = ["google/gemini-2.5-flash-lite", "openai/gpt-5-nano@minimal", "openai/gpt-oss-120b"]
+DEFAULT_SCREENERS = ["openai/gpt-oss-120b", "openai/gpt-5-nano@low", "openai/gpt-5-mini@minimal"]
 
 
 def main():
@@ -43,6 +43,9 @@ def main():
     parser.add_argument("--per-group", type=int, default=6, help="queries from each of: synthetic, sample people, sample companies")
     parser.add_argument("--candidates", type=int, default=80)
     parser.add_argument("--workers", type=int, default=16)
+    parser.add_argument("--screen-batch", type=int, default=SCREEN_BATCH)
+    parser.add_argument("--screen-card", choices=["full", "short"], default="full")
+    parser.add_argument("--show-misses", type=int, default=8, help="print this many relevant records the best screener dropped")
     parser.add_argument("--max-usd", type=float, default=5.0)
     parser.add_argument("--seed", type=int, default=11)
     args = parser.parse_args()
@@ -55,7 +58,7 @@ def main():
     for model, (p_in, p_out) in pricing.items():
         print(f"  {model:40s} ${p_in * 1e6:6.3f} / ${p_out * 1e6:6.3f}")
     labeller = Labeller(llm, people, companies, args.triage_model, args.screen_models[0], args.judge_model,
-                        args.workers, direct_max=0)
+                        args.workers, direct_max=0, screen_batch=args.screen_batch, screen_card=args.screen_card)
 
     bm25 = {"person": _Bm25Index(1.2, 0.75), "company": _Bm25Index(1.2, 0.75)}
     for entity, records in (("person", people), ("company", companies)):
@@ -108,10 +111,11 @@ def main():
         print(f"judge labelled {sum(len(t) + len(r) for *_, t, r in pilot)} candidates in {time.time() - started:.0f}s")
 
         # ---- each screener against the reference ----
-        rows = []
+        rows, misses = [], {}
         for model in args.screen_models:
             started = time.time()
             kept_rel = total_rel = kept_rand = n_rand = missed_queries = 0
+            misses[model] = []
             for name, q, criteria, top, rand in pilot:
                 verdicts = labeller.screen(q, criteria, top + rand, model=model)
                 relevant = {i for i in top + rand if labeller.judgments.get((q["query_id"], i))}
@@ -119,12 +123,13 @@ def main():
                 kept_rel += len(relevant & kept)
                 total_rel += len(relevant)
                 missed_queries += bool(relevant - kept)
+                misses[model] += [(q, criteria, i) for i in relevant - kept]
                 kept_rand += len(kept & set(rand))
                 n_rand += len(rand)
             pairs = sum(len(t) + len(r) for *_, t, r in pilot)
-            cost = llm.cost[f"screen:{model}"]
+            stage = f"screen:{labeller.screen_variant(model)}"
             rows.append((model, kept_rel / max(total_rel, 1), missed_queries, kept_rand / max(n_rand, 1),
-                         cost / pairs * 1000, (time.time() - started) / max(llm.calls[f"screen:{model}"], 1)))
+                         llm.cost[stage] / pairs * 1000, (time.time() - started) / max(llm.calls[stage], 1)))
     except BudgetExceeded as e:
         print(f"stopped: {e}")
         print(llm.report())
@@ -136,9 +141,17 @@ def main():
     for model, recall, missed, keep, per_k, _ in rows:
         print(f"{model:40s} {recall:7.1%} {missed:18d} {keep:10.1%} {per_k:13.4f}")
 
+    best = max(rows, key=lambda r: r[1])[0]
+    if misses.get(best) and args.show_misses:
+        print(f"\nrelevant records {best} dropped (up to {args.show_misses}):")
+        for q, criteria, i in misses[best][:args.show_misses]:
+            card = labeller.records[q["entity_type"]][i].card.replace("\n", " / ")
+            print(f"- {q['query_id']} {q['query'][:80]!r}\n  criteria: {criteria}\n  record {i}: {card[:500]}")
+
     # ---- projection for the full run ----
-    judge_cost_each = llm.cost["adjudicate"] / max(llm.calls["adjudicate"], 1)
-    triage_cost_each = llm.cost["triage"] / max(llm.calls["triage"], 1)
+    # Judge and triage answers are cached, so a rerun may make no such calls; fall back to the first pilot's rates.
+    judge_cost_each = llm.cost["adjudicate"] / llm.calls["adjudicate"] if llm.calls["adjudicate"] else 0.0008
+    triage_cost_each = llm.cost["triage"] / llm.calls["triage"] if llm.calls["triage"] else 0.0185
     answerable_share = 1 - unanswerable / max(triaged, 1)
     n_samples = len(groups["sample people"]) + len(groups["sample companies"])
     sample_pairs = answerable_share * (len(groups["sample people"]) * len(people) + len(groups["sample companies"]) * len(companies))

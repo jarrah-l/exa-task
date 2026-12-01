@@ -7,8 +7,9 @@ For each query that needs labels (synthetic queries with truth "llm_pending", an
      and decides whether this corpus can satisfy them at all.
   2. Pool. Synthetic queries carry an exact structured pool ("everyone currently at Notion");
      otherwise the pool is every person or every company.
-  3. Screen (cheap model). Pools larger than --direct-max are screened 25 records per call with short
-     cards, answering yes / maybe / no, and told to say maybe when unsure. Only yes/maybe go on.
+  3. Screen (cheap model). Pools larger than --direct-max are screened 10 records per call (by default
+     the same full record the judge sees), one yes / maybe / no verdict each, told to say maybe when
+     unsure. Only yes/maybe go on.
   4. Adjudicate (strong model). Each surviving record is graded criterion by criterion on its full
      card; it is relevant only if every criterion is met.
 
@@ -86,7 +87,8 @@ Search request: {query}
 Criteria:
 {criteria}
 
-Reply with JSON listing only the numbers that are yes or maybe: {{"yes": [..], "maybe": [..]}}"""
+Go through the candidates in order and give one verdict for each, so the list has exactly {n} entries.
+Reply with JSON: {{"verdicts": ["yes" | "maybe" | "no", ...]}}"""
 
 JUDGE_PROMPT = """You are grading one search result for a {entity} search engine that searches a fixed dataset.
 
@@ -107,7 +109,7 @@ Record:
 
 Reply with JSON: {{"criteria": [{{"criterion": "...", "verdict": "met|not_met|unknown", "evidence": "short quote from the record"}}]}}"""
 
-SCREEN_BATCH = 25
+SCREEN_BATCH = 10
 
 
 def load_jsonl(path) -> list[dict]:
@@ -131,12 +133,14 @@ def bullet(criteria: list[str]) -> str:
 
 class Labeller:
     def __init__(self, llm: OpenRouter | None, people: dict, companies: dict, triage_model: str, screen_model: str,
-                 judge_model: str, workers: int, direct_max: int):
+                 judge_model: str, workers: int, direct_max: int, screen_batch: int = SCREEN_BATCH,
+                 screen_card: str = "full"):
         self.llm = llm
         self.records = {"person": people, "company": companies}
         self.triage_model, self.screen_model, self.judge_model = triage_model, screen_model, judge_model
         self.workers = workers
         self.direct_max = direct_max
+        self.screen_batch, self.screen_card = screen_batch, screen_card
         self.lock = threading.Lock()
         QRELS.mkdir(exist_ok=True)
         self.criteria_cache = {c["query_id"]: c for c in load_jsonl(QRELS / "criteria.jsonl")}
@@ -180,23 +184,31 @@ class Labeller:
 
     # ---- stage 3: screen ----
 
+    def screen_variant(self, model: str) -> str:
+        return f"{slug(model)}_b{self.screen_batch}_{self.screen_card}"
+
     def screen(self, q: dict, criteria: list[str], ids: list[str], model: str | None = None) -> dict[str, str]:
-        """id -> "yes" | "maybe" | "no", cached per model and query."""
+        """id -> "yes" | "maybe" | "no", cached per screener variant (model, batch size, card) and query."""
         model = model or self.screen_model
-        cache_path = QRELS / "screen" / slug(model) / f"{q['query_id']}.jsonl"
+        variant = self.screen_variant(model)
+        cache_path = QRELS / "screen" / variant / f"{q['query_id']}.jsonl"
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         verdicts = {r["id"]: r["verdict"] for r in load_jsonl(cache_path)}
         todo = [i for i in ids if i not in verdicts]
         records = self.records[q["entity_type"]]
-        batches = [todo[i:i + SCREEN_BATCH] for i in range(0, len(todo), SCREEN_BATCH)]
+        size = self.screen_batch
+        batches = [todo[i:i + size] for i in range(0, len(todo), size)]
+        card = (lambda r: r.card) if self.screen_card == "full" else (lambda r: r.screen_card)
 
         def run(batch):
-            cards = "\n".join(f"[{n}] {records[i].screen_card}" for n, i in enumerate(batch, 1))
+            cards = "\n\n".join(f"[{n}] {card(records[i])}" for n, i in enumerate(batch, 1))
             reply = self.llm.json_call(model, SCREEN_PROMPT.format(
-                entity=q["entity_type"], cards=cards, query=q["query"], criteria=bullet(criteria)), stage=f"screen:{model}")
-            yes, maybe = set(_numbers(reply.get("yes"))), set(_numbers(reply.get("maybe")))
-            rows = [{"id": i, "verdict": "yes" if n in yes else "maybe" if n in maybe else "no"}
-                    for n, i in enumerate(batch, 1)]
+                entity=q["entity_type"], cards=cards, query=q["query"], criteria=bullet(criteria), n=len(batch)),
+                stage=f"screen:{variant}")
+            said = [str(v).strip().lower() for v in (reply.get("verdicts") or [])]
+            # A missing or garbled verdict counts as maybe: losing a true answer costs more than a second look.
+            rows = [{"id": i, "verdict": said[n] if n < len(said) and said[n] in ("yes", "no") else "maybe"}
+                    for n, i in enumerate(batch)]
             append_jsonl(cache_path, rows, self.lock)
             return rows
 
@@ -266,16 +278,6 @@ class Labeller:
                 "pool_size": len(ids), "screened_in": len(candidates)}
 
 
-def _numbers(values) -> list[int]:
-    out = []
-    for v in values or []:
-        try:
-            out.append(int(v))
-        except (TypeError, ValueError):
-            pass
-    return out
-
-
 def needs_label(q: dict) -> bool:
     return q.get("truth") == "llm_pending" or (q["source"].startswith("sample") and not q.get("complete"))
 
@@ -314,6 +316,9 @@ def main():
     parser.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL)
     parser.add_argument("--workers", type=int, default=16)
     parser.add_argument("--direct-max", type=int, default=60, help="pools up to this size skip screening")
+    parser.add_argument("--screen-batch", type=int, default=SCREEN_BATCH, help="records per screening call")
+    parser.add_argument("--screen-card", choices=["full", "short"], default="full",
+                        help="full = the same record the judge sees; short = a ~180-token summary (cheaper, lower recall)")
     parser.add_argument("--max-usd", type=float, help="stop once this much has been spent")
     parser.add_argument("--limit", type=int, help="label at most this many queries per set (for trying it out)")
     parser.add_argument("--dry-run", action="store_true")
@@ -324,7 +329,7 @@ def main():
     if llm:
         llm.check_models([args.triage_model, args.screen_model, args.judge_model])
     labeller = Labeller(llm, people, companies, args.triage_model, args.screen_model, args.judge_model,
-                        args.workers, args.direct_max)
+                        args.workers, args.direct_max, args.screen_batch, args.screen_card)
     models = {"triage_model": args.triage_model, "screen_model": args.screen_model, "judge_model": args.judge_model}
 
     for set_path in args.sets:
@@ -335,7 +340,7 @@ def main():
             pools = [len(labeller.pool(q)) for q in todo]
             screened = sum(n for n in pools if n > args.direct_max)
             print(f"  pool sizes: min {min(pools, default=0)}, max {max(pools, default=0)}, total {sum(pools):,}; "
-                  f"{screened:,} pairs to screen ({-(-screened // SCREEN_BATCH):,} calls, before triage)")
+                  f"{screened:,} pairs to screen ({-(-screened // args.screen_batch):,} calls, before triage)")
             continue
         results = {}
         try:
