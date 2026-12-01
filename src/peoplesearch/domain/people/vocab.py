@@ -146,6 +146,8 @@ EDUCATION_CUES = frozenset(
 # Temporal cue words for employment.
 FORMER_CUES = ("former", "formerly", "ex-", "ex ", "previously", "used to", "no longer", "have since left",
                "has since left", "since left", "who left", "left ", "alumni", "alum ")
+# Phrases that make a school/company mention describe a company's founders ("founded by Stanford grads").
+FOUNDER_CUES = (" founded by ", " started by ", " founders ", " founder ", " co-founded by ", " cofounded by ")
 EVER_CUES = ("worked at", "has worked", "have worked", "who worked", "experience at", "background at", "ever")
 
 # Words that make a query about companies rather than people.

@@ -59,6 +59,14 @@ CATALOG = FieldCatalog.of(
     FieldSpec("revenue", Backend.GRAPH, "annual revenue in USD", (Op.RANGE,), (COMPANY,)),
     FieldSpec("company_location", Backend.GRAPH, "where the company is headquartered", (Op.MATCH,), (COMPANY,)),
     FieldSpec("company", Backend.GRAPH, "specific companies by name", (Op.IN,), (COMPANY,)),
+    # Companies described through their people ("companies that hired ex-Uber engineers").
+    FieldSpec("staff_past_employer", Backend.GRAPH,
+              "a current employee previously worked at one of these companies", (Op.IN,), (COMPANY,),
+              example='["Uber"]'),
+    FieldSpec("staff_school", Backend.GRAPH, "a current employee attended one of these schools", (Op.IN,),
+              (COMPANY,), example='["Stanford University"]'),
+    FieldSpec("founder_school", Backend.GRAPH, "a current founder attended one of these schools", (Op.IN,),
+              (COMPANY,), example='["Stanford University"]'),
     # ---- either: resolved by searching company descriptions, then joined in the graph ----
     FieldSpec("similar_company", Backend.EXPAND,
               "companies similar to an example company (give its name and a one-line description)",

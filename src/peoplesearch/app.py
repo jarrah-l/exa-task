@@ -12,6 +12,7 @@ from peoplesearch.core.backends import Backends
 from peoplesearch.core.executor import Executor
 from peoplesearch.core.parsing import LLMParser, SpeculativeParser
 from peoplesearch.core.pipeline import SearchPipeline
+from peoplesearch.core.routing import route
 from peoplesearch.domain.people import build_domain
 from peoplesearch.infra.embedders import make_embedder
 from peoplesearch.infra.lance_store import LanceTextStore
@@ -47,6 +48,12 @@ def make_llm_parser(settings: Settings, domain) -> LLMParser | None:
 def build_pipeline(settings: Settings) -> SearchPipeline:
     neo4j, text = make_stores(settings)
     domain = build_domain(neo4j, text, settings.index_dir)
-    parser = SpeculativeParser(domain.rule_parser, make_llm_parser(settings, domain), settings.llm_deadline_ms)
+    def warm_text_query(plan) -> None:
+        text_query = route(plan, domain.catalog).text_query
+        if text_query:
+            domain.text.prefetch([text_query])
+
+    parser = SpeculativeParser(domain.rule_parser, make_llm_parser(settings, domain), settings.llm_deadline_ms,
+                               on_fast_plan=warm_text_query)
     executor = Executor(domain, max_graph_candidates=settings.max_graph_candidates)
     return SearchPipeline(domain, parser, executor, Backends.parse(settings.backends))
