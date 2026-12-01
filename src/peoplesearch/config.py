@@ -20,9 +20,16 @@ class Settings(BaseSettings):
     neo4j_password: str = "peoplesearch"
 
     # --- embeddings -------------------------------------------------------
-    embedder: str = "fastembed"  # fastembed | wordllama | openai
-    embed_model: str = "BAAI/bge-small-en-v1.5"
-    # Ingest-time embedding parallelism. Each extra worker is a separate process with its own copy of
+    embedder: str = "openai"  # openai (API, fast ingest) | fastembed (local CPU) | wordllama (offline tests)
+    # Model id for the chosen embedder. For fastembed use e.g. "BAAI/bge-small-en-v1.5". For openai
+    # via OpenRouter use the "openai/" prefix; against api.openai.com use plain "text-embedding-3-small".
+    embed_model: str = "openai/text-embedding-3-small"
+    # Embeddings endpoint and key; unset means "same as the LLM parser" (OpenRouter + its key).
+    embed_base_url: str | None = None
+    embed_api_key_file: Path | None = None
+    embed_concurrency: int = 8  # concurrent API requests during ingest
+    embed_request_batch: int = 256  # texts per API request
+    # fastembed only: ingest-time parallelism. Each extra worker is a separate process with its own copy of
     # the model and its own ONNX memory arena, so memory grows linearly with this. 1 = a single
     # process (ONNX Runtime still uses several threads inside it).
     embed_workers: int = 1
@@ -50,6 +57,14 @@ class Settings(BaseSettings):
         if self.llm_api_key_file and self.llm_api_key_file.is_file():
             return self.llm_api_key_file.read_text().strip() or None
         return None
+
+    def resolved_embed_base_url(self) -> str:
+        return self.embed_base_url or self.llm_base_url
+
+    def resolved_embed_key(self) -> str | None:
+        if self.embed_api_key_file and self.embed_api_key_file.is_file():
+            return self.embed_api_key_file.read_text().strip() or None
+        return self.resolved_llm_key()
 
 
 @lru_cache
