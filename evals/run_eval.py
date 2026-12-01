@@ -23,6 +23,7 @@ from searchers import Bm25Searcher, HttpSearcher, timed_search
 
 HERE = Path(__file__).parent
 DEFAULT_QRELS = HERE / "qrels" / "judgments.jsonl"
+DEFAULT_ALIASES = HERE / "sets" / "person_aliases.json"
 
 
 def load_jsonl(path) -> list[dict]:
@@ -38,6 +39,15 @@ def load_judgments(path) -> dict[str, dict[str, bool]]:
     for j in load_jsonl(path):
         judgments[j["query_id"]][j["result_id"]] = bool(j["relevant"])
     return judgments
+
+
+def dedupe_keeping_slots(ranked: list[str]) -> list[str]:
+    """A second result for the same person still uses up a slot, but can't be relevant twice."""
+    seen, out = set(), []
+    for pid in ranked:
+        out.append(pid if pid not in seen else f"repeat:{pid}")
+        seen.add(pid)
+    return out
 
 
 def score_query(query: dict, ranked: list[str], partial: set[str], ks: list[int], judgments: dict) -> dict:
@@ -118,6 +128,8 @@ def main():
     parser.add_argument("--name", required=True, help="run name, used for output files")
     parser.add_argument("--k", nargs="+", type=int, default=[5, 10, 20])
     parser.add_argument("--qrels", default=str(DEFAULT_QRELS))
+    parser.add_argument("--aliases", default=str(DEFAULT_ALIASES),
+                        help="duplicate person id -> canonical id, written by generate_synthetic.py")
     parser.add_argument("--drop-partial", action="store_true",
                         help="score only results the service did not flag as relaxed/partial")
     parser.add_argument("--send-type", action="store_true",
@@ -128,6 +140,7 @@ def main():
     searcher = HttpSearcher(args.endpoint, send_type=args.send_type) if args.endpoint else Bm25Searcher(*args.bm25)
     queries = [q for path in args.sets for q in load_jsonl(path)]
     judgments = load_judgments(args.qrels)
+    aliases = json.load(open(args.aliases)) if Path(args.aliases).exists() else {}
     max_k = max(args.k)
 
     runs_dir = HERE / "runs"
@@ -140,8 +153,10 @@ def main():
             latencies.append(latency_ms)
             # Results of the wrong entity type stay in the ranking (they take up a slot) but can never be relevant.
             def key(r):
-                return r.id if r.type == q["entity_type"] else f"{r.type}:{r.id}"
-            ranked = [key(r) for r in results if not (args.drop_partial and r.partial)]
+                if r.type != q["entity_type"]:
+                    return f"{r.type}:{r.id}"
+                return aliases.get(r.id, r.id) if r.type == "person" else r.id
+            ranked = dedupe_keeping_slots([key(r) for r in results if not (args.drop_partial and r.partial)])
             partial = {key(r) for r in results if r.partial}
             run_file.write(json.dumps({"query_id": q["query_id"], "query": q["query"], "entity_type": q["entity_type"],
                                        "ranked": ranked,
