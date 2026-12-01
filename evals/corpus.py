@@ -39,11 +39,21 @@ def _is_current(position: dict) -> bool:
     return str(position.get("active_experience")) == "1"
 
 
+def _linkedin_key(r: dict) -> str:
+    return (r.get("linkedin_url") or "").strip().rstrip("/").lower()
+
+
 def load_people(path: str | Path) -> dict[str, Person]:
+    """One Person per real profile: duplicates of a LinkedIn URL are dropped (see person_aliases)."""
     people = {}
+    seen_urls = set()
     with open(path) as f:
         for line in f:
             r = json.loads(line)
+            url = _linkedin_key(r)
+            if url and url in seen_urls:
+                continue
+            seen_urls.add(url)
             experience = r.get("experience") or []
             current = [e for e in experience if _is_current(e)]
             current_names = _unique(e.get("company_name") for e in current)
@@ -67,6 +77,27 @@ def load_people(path: str | Path) -> dict[str, Person]:
             )
             people[person.id] = person
     return people
+
+
+def person_aliases(path: str | Path) -> dict[str, str]:
+    """Duplicate person id -> canonical id.
+
+    Some profiles appear under 2-3 ids with identical content. Like the service's ingest, we keep
+    the first id per LinkedIn URL in file order as canonical, so both sides agree on which id a
+    person is known by. Must stay in step with the ingest rule in src/peoplesearch.
+    """
+    aliases, first_id = {}, {}
+    with open(path) as f:
+        for line in f:
+            r = json.loads(line)
+            pid, url = str(r["id"]), _linkedin_key(r)
+            if not url:
+                continue
+            if url in first_id:
+                aliases[pid] = first_id[url]
+            else:
+                first_id[url] = pid
+    return aliases
 
 
 @dataclass
