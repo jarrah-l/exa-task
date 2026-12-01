@@ -4,12 +4,11 @@ GUIDANCE = """\
 Guidance:
 - Prefer structured fields over text_query whenever a field fits; put only the leftover intent in text_query.
 - employer/company/school values are names as a user would write them ("Google", "Stanford University").
-- title values are phrases found in job titles; include common variants (e.g. "software engineer", "developer").
-  Use title only for a specific role ("backend engineer", "product designer", "CTO").
-- A department plus a level or generic role word ("sales leaders", "marketing directors", "engineering
-  managers") is function + seniority, not title: real titles vary too much ("Regional Sales Director",
-  "AVP, Commercial") for phrase matching. Make both required.
-- Use seniority only for level words (senior, director, VP, head, chief, founder), with the allowed values.
+- title is the role as the user phrased it ("sales leader", "backend engineer"). It is matched
+  semantically against each job's title and description, so one or two phrases suffice: do not list
+  title variants or synonyms.
+- Also set seniority and function when the query implies them ("engineering leaders" -> function Engineering and Technical,
+  seniority Director/Head/President/Vice President/C-Level). They only boost ranking.
 - "former X" / "used to work at X" / "left X" means temporal=former on employer X. "at X" means current.
 - Role words that describe the same job as an employer share its temporal.
 - "companies like X" means similar_company with X's name and a short description of what X does.
@@ -21,8 +20,7 @@ EXAMPLES: list[tuple[str, dict]] = [
     ("senior backend engineers in Berlin", {
         "target": "person",
         "constraints": [
-            {"field": "title", "op": "match", "value": ["backend engineer", "backend developer", "software engineer"],
-             "temporal": "current", "required": True},
+            {"field": "title", "op": "match", "value": ["backend engineer"], "temporal": "current", "required": True},
             {"field": "seniority", "op": "in", "value": ["Senior"], "temporal": "current", "required": False},
             {"field": "location", "op": "match", "value": ["berlin"], "required": True},
         ],
@@ -32,8 +30,9 @@ EXAMPLES: list[tuple[str, dict]] = [
         "target": "person",
         "constraints": [
             {"field": "employer", "op": "in", "value": ["Stripe"], "temporal": "current", "required": True},
-            {"field": "function", "op": "in", "value": ["Marketing"], "temporal": "current", "required": True},
-            {"field": "seniority", "op": "in", "value": ["Director"], "temporal": "current", "required": True},
+            {"field": "title", "op": "match", "value": ["marketing director"], "temporal": "current", "required": True},
+            {"field": "function", "op": "in", "value": ["Marketing"], "temporal": "current", "required": False},
+            {"field": "seniority", "op": "in", "value": ["Director"], "temporal": "current", "required": False},
         ],
         "text_query": None,
     }),
@@ -48,7 +47,7 @@ EXAMPLES: list[tuple[str, dict]] = [
     ("head of AI at companies similar to pitchbook", {
         "target": "person",
         "constraints": [
-            {"field": "title", "op": "match", "value": ["head of ai", "head of machine learning", "vp ai"],
+            {"field": "title", "op": "match", "value": ["head of AI"],
              "temporal": "current", "required": True},
             {"field": "similar_company", "op": "similar",
              "value": {"name": "PitchBook", "description": "financial data and research on private capital markets"},

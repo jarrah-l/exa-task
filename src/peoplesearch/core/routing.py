@@ -23,6 +23,9 @@ class ExecutionPlan:
     graph: list[Constraint] = field(default_factory=list)
     text_query: str | None = None
     text_mode: str | None = "hybrid"  # hybrid | vector | lexical; None when text search is disabled
+    # Text constraints tied to a related record (e.g. a role, which belongs to one job). The domain may
+    # use them to search only those records' text; see Domain.scoped_text_filter.
+    text_scoped: list[Constraint] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -66,7 +69,7 @@ def route(plan: QueryPlan, catalog: FieldCatalog, backends: Backends = Backends(
                 ex.notes.append(f"graph disabled: dropped '{c.describe()}'")
             continue
         if spec.backend is Backend.GRAPH:
-            ex.graph.append(c)
+            ex.graph.append(c if spec.filter else c.model_copy(update={"required": False}))
         elif spec.backend is Backend.EXPAND:
             if ex.text_mode is None:  # expansions are text searches themselves
                 ex.notes.append(f"text search disabled: dropped '{c.describe()}'")
@@ -74,6 +77,8 @@ def route(plan: QueryPlan, catalog: FieldCatalog, backends: Backends = Backends(
                 ex.expansions.append(c)
         elif not c.negate:  # negated free text has no sensible semantic meaning; drop it
             text_parts.append(_as_text(c.value))
+            if spec.scope:
+                ex.text_scoped.append(c)
 
     text = " ".join(p for p in text_parts if p and p.strip()).strip()
     if text and ex.text_mode is None:

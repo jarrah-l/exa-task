@@ -41,6 +41,9 @@ class FieldSpec:
     scope: str | None = None
     temporal: bool = False  # whether Temporal applies
     allowed_values: tuple[str, ...] | None = None  # closed vocabulary, if any
+    # False: the field only boosts ranking and never removes results, whatever the parser says. For
+    # labels that are too noisy or coarse to filter on (e.g. an inferred seniority level).
+    filter: bool = True
     # Synonyms (lower case) -> allowed values, used to repair parser output such as "VP" for a closed
     # vocabulary. Values that are neither allowed nor aliased are dropped.
     value_aliases: dict[str, tuple[str, ...]] = field(default_factory=dict)

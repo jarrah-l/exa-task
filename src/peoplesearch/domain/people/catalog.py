@@ -30,12 +30,16 @@ CATALOG = FieldCatalog.of(
     # ---- person: employment (all fields in scope JOB must match the same position) ----
     FieldSpec("employer", Backend.GRAPH, "company the person works/worked at", (Op.IN,), (PERSON,),
               scope=JOB, temporal=True, example='["Google"]'),
-    FieldSpec("title", Backend.GRAPH, "job title keywords/phrases (any may match)", (Op.MATCH,), (PERSON,),
-              scope=JOB, temporal=True, example='["backend engineer", "backend developer"]'),
+    # Roles are matched semantically against each job's title and description, not by phrase lists:
+    # real titles vary too much ("AVP, Commercial" is a sales leader).
+    FieldSpec("title", Backend.TEXT, "the role, as the user phrased it (matched semantically against jobs)",
+              (Op.MATCH,), (PERSON,), scope=JOB, temporal=True, example='["sales leader"]'),
+    # Seniority and department are coarse labels from the data, so they rank but never filter.
     FieldSpec("seniority", Backend.GRAPH, "seniority level of the role", (Op.IN,), (PERSON,),
-              scope=JOB, temporal=True, allowed_values=SENIORITY_LEVELS, value_aliases=SENIORITY_TERMS),
+              scope=JOB, temporal=True, allowed_values=SENIORITY_LEVELS, value_aliases=SENIORITY_TERMS,
+              filter=False),
     FieldSpec("function", Backend.GRAPH, "department/function of the role", (Op.IN,), (PERSON,),
-              scope=JOB, temporal=True, allowed_values=FUNCTIONS,
+              scope=JOB, temporal=True, allowed_values=FUNCTIONS, filter=False,
               value_aliases={term: (value,) for term, value in FUNCTION_TERMS.items()}),
     FieldSpec("employer_industry", Backend.GRAPH, "industry keywords of the employer", (Op.MATCH,), (PERSON,),
               scope=JOB, temporal=True, example='["insurance"]'),

@@ -88,7 +88,7 @@ class Executor:
                     ex.text_query,
                     limit=k * TEXT_OVERFETCH,
                     restrict_ids=restrict,
-                    where=entity.text_where,
+                    where=self._text_where(ex, entity, graph_constraints),
                     mode=ex.text_mode,
                 )
 
@@ -99,6 +99,12 @@ class Executor:
         return ExecutionResult(results, notes, timer.timings)
 
     # ------------------------------------------------------------------ stages
+
+    def _text_where(self, ex: ExecutionPlan, entity, graph_constraints: list[Constraint]) -> str | None:
+        hook = self.domain.scoped_text_filter
+        scoped = hook(ex.target, ex.text_scoped, graph_constraints) if hook and ex.text_scoped else None
+        parts = [p for p in (entity.text_where, scoped) if p]
+        return " AND ".join(f"({p})" for p in parts) or None
 
     def _expand(self, c: Constraint, ex: ExecutionPlan, notes: list[str]) -> Constraint:
         """Turn e.g. ``similar_company ~ PitchBook`` into ``employer IN [hits]`` via text search."""

@@ -355,6 +355,10 @@ class RuleParser:
             if values:
                 ctx.constraints.append(Constraint(field=fld, op=op, value=list(dict.fromkeys(values)),
                                                   temporal=temporal, required=required))
+        if not titles and functions:
+            # "sales leaders": the department/level words are only ranking hints, so the role itself
+            # must also be searched for, as written.
+            titles.append(" ".join(toks[i] for i in sorted(ctx.role_tokens)))
         add("title", Op.MATCH, titles)
         add("seniority", Op.IN, levels)
         add("seniority", Op.IN, [lv for lv in soft_levels if lv not in levels], required=False)

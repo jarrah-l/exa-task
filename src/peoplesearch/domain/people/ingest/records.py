@@ -198,6 +198,9 @@ def load_corpus(data_dir: Path) -> Corpus:
                     "chunk_id": f"{pid}:pos:{len(corpus.positions)}",
                     "entity_id": pid,
                     "kind": "position",
+                    # Let a role search look only at the job the graph matched (see text_filters.py).
+                    "company_key": key,
+                    "is_current": is_current,
                     "text": f"{title} at {company['name']}{industry}, {span}. {(e.get('description') or '')[:1200]}".strip(),
                 })
 
@@ -241,6 +244,8 @@ def load_corpus(data_dir: Path) -> Corpus:
             "chunk_id": f"{pid}:profile",
             "entity_id": pid,
             "kind": "profile",
+            "company_key": "",
+            "is_current": False,
             "text": f"{p.get('full_name')}. {p.get('headline') or ''}.{current_line} {(p.get('summary') or '')[:1500]}".strip(),
         })
 

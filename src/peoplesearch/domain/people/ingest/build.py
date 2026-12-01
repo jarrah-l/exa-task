@@ -27,7 +27,7 @@ MANIFEST = "manifest.json"
 
 # Bump when ingest changes what it writes (records, graph schema, chunking), so `ingest --if-needed`
 # rebuilds. Re-embedding is cheap after a bump because unchanged texts come from the embedding cache.
-INGEST_VERSION = 2
+INGEST_VERSION = 3
 
 
 def input_fingerprint(data_dir: Path, embedder_id: str) -> str:
