@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 from contextlib import nullcontext
+from functools import partial
 
 from starlette.concurrency import run_in_threadpool
 
@@ -18,30 +19,37 @@ from .executor import Executor
 from .interfaces import QueryParser
 from .results import SearchResponse
 from .routing import route
+from .verify import Verifier, needs_verification
 
 # Below this share of entities having a value, a strict filter on the field gets an explanatory note.
 SPARSE_FIELD = 0.9
 
 
 class SearchPipeline:
-    def __init__(self, domain: Domain, parser: QueryParser, executor: Executor, backends: Backends = Backends()):
+    def __init__(self, domain: Domain, parser: QueryParser, executor: Executor, backends: Backends = Backends(),
+                 verifier: Verifier | None = None, verify_default: bool = False, total_deadline_ms: float = 900):
         self.domain = domain
         self.parser = parser
         self.executor = executor
         self.backends = backends  # default for requests that don't choose their own
+        self.verifier = verifier
+        self.verify_default = verify_default  # whether requests that don't choose verify
+        self.total_deadline_ms = total_deadline_ms  # request budget the verifier must fit in
 
     async def search(
         self, query: str, k: int = 25, target: str | None = None, backends: Backends | None = None,
-        debug: bool = False,
+        debug: bool = False, verify: bool | None = None,
     ) -> SearchResponse:
-        """Run a search. ``debug=True`` also returns a trace of every intermediate step."""
+        """Run a search. ``debug=True`` also returns a trace of every intermediate step; ``verify``
+        overrides whether the verifier rescores the top candidates."""
         with trace.tracing() if debug else nullcontext() as collected:
-            response = await self._search(query, k, target, backends or self.backends)
+            response = await self._search(query, k, target, backends or self.backends, verify)
         if collected is not None:
             response.trace = collected.events
         return response
 
-    async def _search(self, query: str, k: int, target: str | None, backends: Backends) -> SearchResponse:
+    async def _search(self, query: str, k: int, target: str | None, backends: Backends,
+                      verify: bool | None) -> SearchResponse:
         t0 = time.perf_counter()
         plan = await self.parser.parse(query, target)
         t_parse = time.perf_counter()
@@ -50,11 +58,27 @@ class SearchPipeline:
         ex = route(plan, self.domain.catalog, backends)
         ex.notes.extend(self._coverage_notes(plan))
         trace.record("route", route=ex.route, execution_plan=ex.to_dict())
+        use_verifier = self.verify_default if verify is None else verify
+        notes: list[str] = []
+        if use_verifier and self.verifier is None:
+            notes.append("verifier skipped: not configured")
+            use_verifier = False
+        depth = self.verifier.depth if use_verifier else 0
         # Store clients are synchronous; keep them off the event loop.
-        out = await run_in_threadpool(self.executor.run, ex, k)
+        retrieval = await run_in_threadpool(self.executor.retrieve, ex, k, depth)
+        t_verify = 0.0
+        if use_verifier and retrieval.fused and needs_verification(ex, self.domain.catalog):
+            remaining_ms = self.total_deadline_ms - (time.perf_counter() - t0) * 1000
+            load_cards = partial(run_in_threadpool, self.domain.graph.cards, ex.target)
+            verified = await self.verifier.rerank(query, retrieval.fused, load_cards, remaining_ms)
+            retrieval.fused = verified.fused
+            notes.extend(verified.notes)
+            t_verify = verified.ms
+        out = await run_in_threadpool(self.executor.finish, ex, retrieval, k)
         timings = {
             "parse": round((t_parse - t0) * 1000, 1),
             **out.timings_ms,
+            **({"verify": t_verify} if t_verify else {}),
             "total": round((time.perf_counter() - t0) * 1000, 1),
         }
         return SearchResponse(
@@ -63,7 +87,7 @@ class SearchPipeline:
             backends=backends.enabled,
             plan=plan,
             results=out.results,
-            notes=plan.notes + out.notes,
+            notes=plan.notes + out.notes + notes,
             timings_ms=timings,
         )
 
