@@ -12,7 +12,10 @@ PERSON, COMPANY = "person", "company"
 PERSON_COLLECTION, COMPANY_COLLECTION = "person_chunks", "company_docs"
 
 ENTITIES = {
-    PERSON: EntitySpec(PERSON, "individual people (profiles, employees, executives...)", PERSON_COLLECTION),
+    PERSON: EntitySpec(PERSON, "individual people (profiles, employees, executives...)", PERSON_COLLECTION,
+                       # Profile chunks describe the person now; position chunks carry their own is_current.
+                       temporal_where={"current": "is_current = true", "past": "is_current = false",
+                                       "former": "is_current = false"}),
     # Only real company records are results; stub employers exist for joins and expansion only.
     COMPANY: EntitySpec(COMPANY, "companies / organisations", COMPANY_COLLECTION, text_where="in_corpus = true"),
 }
@@ -30,8 +33,10 @@ CATALOG = FieldCatalog.of(
     # ---- person: employment (all fields in scope JOB must match the same position) ----
     FieldSpec("employer", Backend.GRAPH, "company the person works/worked at", (Op.IN,), (PERSON,),
               scope=JOB, temporal=True, example='["Google"]'),
-    FieldSpec("title", Backend.GRAPH, "job title keywords/phrases (any may match)", (Op.MATCH,), (PERSON,),
-              scope=JOB, temporal=True, example='["backend engineer", "backend developer"]'),
+    # The role is matched semantically (embeddings + BM25 over job and profile text), not by title
+    # keywords, so "sales leader" finds "VP, Commercial Sales" without enumerating title variants.
+    FieldSpec("title", Backend.TEXT, "the role/job the person does, as the user phrased it (matched semantically)",
+              (Op.MATCH,), (PERSON,), scope=JOB, temporal=True, example='["backend engineer"]'),
     FieldSpec("seniority", Backend.GRAPH, "seniority level of the role", (Op.IN,), (PERSON,),
               scope=JOB, temporal=True, allowed_values=SENIORITY_LEVELS, value_aliases=SENIORITY_TERMS),
     FieldSpec("function", Backend.GRAPH, "department/function of the role", (Op.IN,), (PERSON,),

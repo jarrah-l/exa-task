@@ -98,6 +98,16 @@ def test_validate_plan_drops_invalid_llm_output():
     assert "made_up" not in f and plan.notes
 
 
+def test_role_routes_to_text_scoped_to_its_temporal():
+    plan = QueryPlan(query="q", constraints=[
+        Constraint(field="employer", op=Op.IN, value=["Salesforce"], temporal=Temporal.CURRENT),
+        Constraint(field="title", op=Op.MATCH, value=["sales leader"], temporal=Temporal.CURRENT),
+    ])
+    ex = route(plan, CATALOG)
+    assert ex.route == "graph→text" and ex.text_query == "sales leader" and ex.text_temporal == "current"
+    assert [c.field for c in ex.graph] == ["employer"]
+
+
 def test_routing_labels():
     plan = QueryPlan(query="q", constraints=[
         Constraint(field="employer", op=Op.IN, value=["Spotify"]),
@@ -117,9 +127,9 @@ def test_fusion_graph_filters_text_reorders():
 
 def test_cypher_same_job_and_former():
     cs = [Constraint(field="employer", op=Op.IN, value=["OpenAI"], resolved=["2"], temporal=Temporal.FORMER),
-          Constraint(field="title", op=Op.MATCH, value=["engineer"], temporal=Temporal.ANY)]
+          Constraint(field="seniority", op=Op.IN, value=["Director"], temporal=Temporal.ANY)]
     cypher, params, groups = compile_person_query(cs, 10)
-    assert len(groups) == 1  # title joins the employer's job rather than any job
+    assert len(groups) == 1  # seniority joins the employer's job rather than any job
     assert "NOT EXISTS" in cypher and ["2"] in params.values()
 
 
@@ -166,9 +176,18 @@ def test_llm_plan_values_are_mapped_onto_closed_vocabularies():
     ]}
     plan = validate_plan(raw, "q", domain, "person", parser="llm")
     seniority, function = plan.constraints
-    assert seniority.value == ["Director", "President/Vice President", "C-Level"]
+    assert seniority.value == ["Director", "President/Vice President", "Vice President", "C-Level"]
     assert function.value == ["Sales"]
     assert any("wizard" in n for n in plan.notes)
+
+
+def test_role_search_stays_on_the_matched_employer():
+    from peoplesearch.domain.people.text_filters import scoped_text_filter
+
+    at_x = Constraint(field="employer", op=Op.IN, value=["X"], resolved=["1", "n:x"], temporal=Temporal.CURRENT)
+    assert scoped_text_filter("person", "current", [at_x]) == "company_key IN ('1', 'n:x')"
+    assert scoped_text_filter("person", "former", [at_x]) is None  # different job
+    assert scoped_text_filter("person", None, [at_x]) is None
 
 
 def test_strict_filter_on_sparse_field_is_explained():

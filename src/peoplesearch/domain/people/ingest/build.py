@@ -24,11 +24,10 @@ from .records import load_corpus
 
 log = logging.getLogger(__name__)
 MANIFEST = "manifest.json"
-
-
 # Bump when ingest changes what it writes (records, graph schema, chunking), so `ingest --if-needed`
 # rebuilds. Re-embedding is cheap after a bump because unchanged texts come from the embedding cache.
-INGEST_VERSION = 2
+# 2: duplicate profiles collapsed / person chunks carry is_current (two branches, both "2"); 3: both.
+INGEST_VERSION = 4
 
 
 def input_fingerprint(data_dir: Path, embedder_id: str) -> str:

@@ -15,6 +15,7 @@ from .graph import PeopleGraph
 from .prompts import EXAMPLES, GUIDANCE
 from .resolver import PeopleResolver
 from .rule_parser import RuleParser
+from .text_filters import scoped_text_filter
 
 GAZETTEER_FILE = "gazetteer.json"
 
@@ -32,5 +33,6 @@ def build_domain(neo4j: Neo4jClient, text: TextStore, index_dir: Path) -> Domain
         resolver=PeopleResolver(gaz),
         llm_guidance=GUIDANCE,
         llm_examples=EXAMPLES,
+        scoped_text_filter=scoped_text_filter,
         field_coverage=coverage.load(index_dir),
     )

@@ -34,8 +34,12 @@ class EmbeddingCache:
         if self._exists():
             data = self.db.open_table(self.table_name).to_arrow()
             keys = data.column("key").to_pylist()
-            vecs = np.asarray(data.column("vector").to_pylist(), dtype=np.float32)
-            self._vectors = dict(zip(keys, vecs))
+            # Read vectors as one contiguous array straight from Arrow. Going through to_pylist() makes a
+            # Python float object per dimension (~4 GB for 80k x 1536) and got ingest OOM-killed.
+            col = data.column("vector").combine_chunks()
+            vecs = col.flatten().to_numpy(zero_copy_only=False).astype(np.float32, copy=False)
+            vecs = vecs.reshape(len(keys), -1)
+            self._vectors = dict(zip(keys, vecs))  # rows are views into ``vecs``, not copies
             log.info("embedding cache %s: %d vectors on disk", self.table_name, len(self._vectors))
 
     def embed(self, texts: Sequence[str]) -> np.ndarray:
