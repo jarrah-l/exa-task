@@ -68,9 +68,8 @@ def test_counted_company_cypher_aggregates_people():
 
 def test_count_leads_ranking_and_text_breaks_ties():
     graph = [GraphHit("a", count=14), GraphHit("b", count=3), GraphHit("c", count=3)]
-    text = [TextHit("c", "c1", "", 1.0)]
-    ranked = fuse(graph, text)
-    assert [f.id for f in ranked] == ["a", "c", "b"]
+    ranked = fuse(graph, None)
+    assert [f.id for f in ranked] == ["a", "b", "c"]
     assert ranked[0].breakdown["count"] == 14 and abs(sum(ranked[0].breakdown.values()) - ranked[0].score) < 1e-9
 
 
@@ -86,9 +85,15 @@ def test_counted_person_cypher_counts_distinct_employers():
                      aggregate=Aggregate.COUNT),
           Constraint(field="location", op=Op.MATCH, value=["san francisco"])]
     cypher, _, _ = compile_person_query(cs, 10)
-    assert "count(DISTINCT c0) AS n" in cypher and "ORDER BY n DESC" in cypher
+    assert "count(DISTINCT c0.name) AS n" in cypher and "ORDER BY n DESC" in cypher
 
 
 def test_rules_leave_most_in_person_queries_alone():
     plan = PARSER.parse_sync("most senior engineers at google")
     assert all(c.aggregate is None for c in plan.constraints)
+
+
+def test_with_text_the_text_query_decides_who_qualifies_and_count_orders():
+    graph = [GraphHit("writer", count=4), GraphHit("eng1", count=3), GraphHit("eng2", count=2)]
+    text = [TextHit("eng2", "e2", "", 1.0), TextHit("eng1", "e1", "", 0.9)]
+    assert [f.id for f in fuse(graph, text)] == ["eng1", "eng2"]

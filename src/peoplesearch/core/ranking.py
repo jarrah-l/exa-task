@@ -71,6 +71,12 @@ def fuse(
                 b["soft"] = weights.soft_match * g.soft_matches * _rrf(0)
             fused.append(Fused(eid, sum(b.values()), b, g, chunks))
     elif graph_hits is not None:
+        if text_hits is not None and any(g.count is not None for g in graph_hits):
+            # A counted query ranks by count, which would drown out the text signal entirely ("engineers
+            # who worked at the most big tech companies" would rank a technical writer with 4 employers
+            # above an engineer with 3). So here the text query decides who qualifies, among the
+            # graph candidates, and the count orders them.
+            graph_hits = [g for g in graph_hits if g.id in text_rank]
         w_graph = weights.graph_with_text if text_hits is not None else weights.graph_alone
         for i, g in enumerate(graph_hits):
             b = {"graph": w_graph * _rrf(i)}

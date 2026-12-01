@@ -257,8 +257,9 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
         lines.append(f"MATCH {pattern}" + (f" WHERE {' AND '.join(conds)}" if conds else ""))
         ev = _SCOPE_EVIDENCE[g.scope].format(**v)
         # The counted group also counts its distinct far-end nodes (employers, schools) per person.
+        # Counted by name, so one company split across several nodes (two "Amazon" records) counts once.
         far = v.get("c") or v.get("s")
-        count = (f", count(DISTINCT {far}) AS n, collect(DISTINCT {far}.name)[..{COUNT_EXAMPLES}] AS examples"
+        count = (f", count(DISTINCT {far}.name) AS n, collect(DISTINCT {far}.name)[..{COUNT_EXAMPLES}] AS examples"
                  if counted in g.constraints else "")
         lines.append(f"WITH p{''.join(', ' + x for x in carried)}, collect(DISTINCT {ev})[..2] AS g{i}{count}")
         if i == 0 and person_conds:
