@@ -169,3 +169,18 @@ def test_llm_plan_values_are_mapped_onto_closed_vocabularies():
     assert seniority.value == ["Director", "President/Vice President", "C-Level"]
     assert function.value == ["Sales"]
     assert any("wizard" in n for n in plan.notes)
+
+
+def test_strict_filter_on_sparse_field_is_explained():
+    from types import SimpleNamespace
+
+    from peoplesearch.core.pipeline import SearchPipeline
+
+    domain = SimpleNamespace(field_coverage={("company", "revenue"): 0.59, ("company", "headcount"): 1.0})
+    pipeline = SearchPipeline(domain, parser=None, executor=None)
+    plan = QueryPlan(query="q", target="company", constraints=[
+        Constraint(field="revenue", op=Op.RANGE, value=[1e7, None]),
+        Constraint(field="headcount", op=Op.RANGE, value=[50, None]),
+    ])
+    assert pipeline._coverage_notes(plan) == [
+        "revenue is known for 59% of company records; those without a value were excluded."]
