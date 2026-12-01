@@ -1,0 +1,34 @@
+"""People + companies domain: wires the corpus-specific pieces into a ``core.domain.Domain``."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from peoplesearch.core.domain import Domain
+from peoplesearch.core.interfaces import TextStore
+from peoplesearch.infra.neo4j_client import Neo4jClient
+
+from .catalog import CATALOG, ENTITIES, PERSON
+from .gazetteer import Gazetteer
+from .graph import PeopleGraph
+from .prompts import EXAMPLES, GUIDANCE
+from .resolver import PeopleResolver
+from .rule_parser import RuleParser
+
+GAZETTEER_FILE = "gazetteer.json"
+
+
+def build_domain(neo4j: Neo4jClient, text: TextStore, index_dir: Path) -> Domain:
+    gaz = Gazetteer.load(index_dir / GAZETTEER_FILE)
+    return Domain(
+        name="people",
+        catalog=CATALOG,
+        entities=ENTITIES,
+        default_target=PERSON,
+        graph=PeopleGraph(neo4j),
+        text=text,
+        rule_parser=RuleParser(gaz),
+        resolver=PeopleResolver(gaz),
+        llm_guidance=GUIDANCE,
+        llm_examples=EXAMPLES,
+    )

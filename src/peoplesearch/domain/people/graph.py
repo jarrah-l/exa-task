@@ -192,17 +192,23 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
         soft.append(f"CASE WHEN {_exists(_scope_of(c), c, P, n)} THEN 1 ELSE 0 END")
         n += 1
 
-    lines = ["MATCH (p:Person)"]
-    if person_conds:
-        lines.append("WHERE " + " AND ".join(person_conds))
+    # Anchor the query on the most selective group (one naming specific entities), so Neo4j starts
+    # from an index seek on those companies/schools instead of scanning every person.
+    groups.sort(key=lambda g: not any(c.resolved for c in g.constraints))
+    lines: list[str] = []
     carried: list[str] = []
     for i, g in enumerate(groups):
         v = _scope_vars(g.scope, i)
         conds = [x for x in [_temporal(g.temporal, v)] + [CONDITIONS[c.field](c, v, P) for c in g.constraints] if x]
-        lines.append(f"MATCH {_SCOPE_PATTERN[g.scope][0].format(**v)}" + (f" WHERE {' AND '.join(conds)}" if conds else ""))
+        pattern = _SCOPE_PATTERN[g.scope][0].format(**v).replace("(p)", "(p:Person)" if i == 0 else "(p)")
+        lines.append(f"MATCH {pattern}" + (f" WHERE {' AND '.join(conds)}" if conds else ""))
         ev = _SCOPE_EVIDENCE[g.scope].format(**v)
         lines.append(f"WITH p{''.join(', ' + x for x in carried)}, collect(DISTINCT {ev})[..2] AS g{i}")
+        if i == 0 and person_conds:
+            lines.append("WHERE " + " AND ".join(person_conds))
         carried.append(f"g{i}")
+    if not groups:
+        lines.append("MATCH (p:Person)" + (f" WHERE {' AND '.join(person_conds)}" if person_conds else ""))
     lines.append(f"WITH p, [{', '.join(carried)}] AS groups, {' + '.join(soft) or '0'} AS soft")
     lines.append(f"RETURN p.id AS id, p.prior AS prior, p.location AS location, groups, soft "
                  f"ORDER BY soft DESC, prior DESC LIMIT {P(limit)}")
@@ -306,7 +312,7 @@ class PeopleGraph:
     ]
 
     def load(self, corpus: Corpus) -> dict[str, int]:
-        self.db.run_autocommit("MATCH (n) CALL { WITH n DETACH DELETE n } IN TRANSACTIONS OF 10000 ROWS")
+        self.db.run_autocommit("MATCH (n) CALL (n) { DETACH DELETE n } IN TRANSACTIONS OF 10000 ROWS")
         for stmt in self.SCHEMA:
             self.db.write(stmt)
         companies = []

@@ -1,0 +1,62 @@
+"""Ingest: raw corpus files → graph (Neo4j), text collections (LanceDB) and gazetteer, in one pass.
+
+Ingest is a full rebuild. A small manifest records what was built from which inputs, so startup can
+skip it when nothing changed (``ingest --if-needed``).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import time
+from pathlib import Path
+
+from peoplesearch.infra.lance_store import LanceTextStore
+from peoplesearch.infra.neo4j_client import Neo4jClient
+
+from ..catalog import COMPANY_COLLECTION, PERSON_COLLECTION
+from ..gazetteer import Gazetteer
+from ..graph import PeopleGraph
+from .records import load_corpus
+
+log = logging.getLogger(__name__)
+MANIFEST = "manifest.json"
+
+
+def input_fingerprint(data_dir: Path, embedder_id: str) -> str:
+    h = hashlib.sha256(embedder_id.encode())
+    for f in sorted(list(data_dir.glob("*.jsonl")) + list(data_dir.glob("*.zip"))):
+        st = f.stat()
+        h.update(f"{f.name}:{st.st_size}:{int(st.st_mtime)}".encode())
+    return h.hexdigest()[:16]
+
+
+def is_current(index_dir: Path, fingerprint: str, neo4j: Neo4jClient) -> bool:
+    manifest = index_dir / MANIFEST
+    if not manifest.exists() or json.loads(manifest.read_text()).get("fingerprint") != fingerprint:
+        return False
+    # The graph lives in a separate container/volume that may have been wiped independently.
+    return bool(neo4j.read("MATCH (p:Person) RETURN count(p) AS n")[0]["n"])
+
+
+def run_ingest(data_dir: Path, index_dir: Path, neo4j: Neo4jClient, text: LanceTextStore, fingerprint: str) -> dict:
+    t0 = time.perf_counter()
+    corpus = load_corpus(data_dir)
+    if not corpus.people:
+        raise SystemExit(f"No people*.jsonl found in {data_dir} (or in a zip there)")
+    log.info("loaded corpus: %d people, %d companies, %d positions", len(corpus.people),
+             len(corpus.companies), len(corpus.positions))
+
+    stats: dict = {"graph": PeopleGraph(neo4j).load(corpus)}
+    log.info("graph loaded: %s", stats["graph"])
+    stats["text"] = {
+        PERSON_COLLECTION: text.build_collection(PERSON_COLLECTION, corpus.person_chunks),
+        COMPANY_COLLECTION: text.build_collection(COMPANY_COLLECTION, corpus.company_docs),
+    }
+    log.info("text indexed: %s", stats["text"])
+    Gazetteer.build(corpus).save(index_dir / "gazetteer.json")
+
+    stats["seconds"] = round(time.perf_counter() - t0, 1)
+    (index_dir / MANIFEST).write_text(json.dumps({"fingerprint": fingerprint, **stats}, indent=2))
+    return stats

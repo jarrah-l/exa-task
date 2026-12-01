@@ -33,7 +33,10 @@ NOT_A_NAME = STOPWORDS | PEOPLE_NOUNS | COMPANY_TARGET_WORDS | frozenset(
     "big small ai data search sales product marketing engineering design legal research finance tech "
     "technology software startup startups us usa".split()
 ) | frozenset(SENIORITY_TERMS) | frozenset(ROLE_TERMS) | frozenset(FUNCTION_TERMS)
-FILLER = frozenset("based working work works currently employed matching who that whose people".split())
+FILLER = frozenset(
+    "based working work works currently employed matching who that whose people co now since left "
+    "former formerly previously ex no longer ever worked attended alumni grads graduates role roles".split()
+)
 # Modifiers that make seniority a preference rather than a hard filter: "senior engineers" should
 # rank seniors first, not hide a strong "Staff Engineer" whose level the data labels "Specialist".
 SOFT_SENIORITY = frozenset("senior sr staff principal lead".split())
@@ -97,8 +100,17 @@ class RuleParser:
 
     @staticmethod
     def _target(tokens: list[str]) -> str:
-        head = [t for t in tokens[:6] if t not in {"find", "all", "show", "list", "me", "the", "top", "any"}]
-        return COMPANY if head and head[0] in COMPANY_TARGET_WORDS else PERSON
+        """Companies if a company noun ("companies", "firms") appears before anything person-like.
+
+        "email marketing companies like X" → company; "head of AI at companies like X" → person.
+        """
+        for t in tokens:
+            s = _singular(t)
+            if t in PEOPLE_NOUNS or s in ROLE_TERMS or t in SENIORITY_TERMS or s in EXEC_TITLES or t in EMPLOYER_CUES:
+                return PERSON
+            if t in COMPANY_TARGET_WORDS:
+                return COMPANY
+        return PERSON
 
     def _similar(self, ctx: _Ctx, target: str) -> None:
         """'companies like X' / 'similar to X' → similar_company (resolved later by expansion)."""
@@ -110,10 +122,12 @@ class RuleParser:
         start = len(ctx.text[: m.start()].split())
         end = start + len(ctx.text[m.start(): m.end()].split())
         ctx.take(start, end)
-        employer_like = target == PERSON
+        # For people, "at companies like X" is a hard employer filter. For company search the look-alikes
+        # are a boost: the rest of the query ("email marketing") still decides what qualifies.
+        for_people = target == PERSON
         ctx.constraints.append(Constraint(
-            field="similar_company", op=Op.SIMILAR, value={"name": name},
-            temporal=Temporal.CURRENT if employer_like else Temporal.ANY, raw=m.group(0)))
+            field="similar_company", op=Op.SIMILAR, value={"name": name}, required=for_people,
+            temporal=Temporal.CURRENT if for_people else Temporal.ANY, raw=m.group(0)))
 
     _NUM = r"(\d[\d,]*(?:\.\d+)?)\s*(k|m|mm|b|bn|million|billion)?"
     _SCALE = {"k": 1e3, "m": 1e6, "mm": 1e6, "million": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9}
@@ -122,12 +136,12 @@ class RuleParser:
         text = ctx.text
         has_edu = any(t in EDUCATION_CUES for t in ctx.tokens)
         # headcount: "50 - 500 person companies", "company size 150 - 600 employees"
-        for m in re.finditer(r"(\d[\d,]*)\s*(?:-|to)\s*(\d[\d,]*)\s*(?:person|people|employees?|staff|headcount)", text):
+        for m in re.finditer(r"(\d[\d,]*)\s*(?:-|to|\s)\s*(\d[\d,]*)\s*(?:person|people|employees?|staff|headcount)", text):
             lo, hi = (float(x.replace(",", "")) for x in m.groups())
             self._claim(ctx, m, Constraint(field="employer_size" if target == PERSON else "headcount",
                                            op=Op.RANGE, value=[lo, hi], raw=m.group(0)))
         # graduation years: "from 2000 - 2010" in an education context
-        for m in re.finditer(r"((?:19|20)\d\d)\s*(?:-|to)\s*((?:19|20)\d\d)", text):
+        for m in re.finditer(r"((?:19|20)\d\d)\s*(?:-|to|\s)\s*((?:19|20)\d\d)", text):
             if has_edu and target == PERSON:
                 self._claim(ctx, m, Constraint(field="graduation_year", op=Op.RANGE,
                                                value=[float(m.group(1)), float(m.group(2))], raw=m.group(0)))
@@ -172,12 +186,25 @@ class RuleParser:
     def _schools(self, ctx: _Ctx) -> None:
         if not any(t in EDUCATION_CUES for t in ctx.tokens):
             return
-        for i, j, keys in self._mentions(ctx, self.gaz.school):
-            if ctx.prev(i) and ctx.prev(i)[0] in PLACE_CUES - {"in"} :
+        chain: list[tuple[int, int, list[str]]] = []
+        for m in self._mentions(ctx, self.gaz.school):
+            if ctx.prev(m[0]) and ctx.prev(m[0])[0] in PLACE_CUES - {"in"}:
                 continue  # "based in X" is a place even if a school shares the name
+            if chain and not all(t in LIST_JOINERS for t in ctx.tokens[chain[-1][1]:m[0]]):
+                self._add_schools(ctx, chain)
+                chain = []
+            chain.append(m)
+        if chain:
+            self._add_schools(ctx, chain)
+
+    def _add_schools(self, ctx: _Ctx, chain: list[tuple[int, int, list[str]]]) -> None:
+        for i, j, _ in chain:
             ctx.take(i, j)
-            ctx.constraints.append(Constraint(field="school", op=Op.IN, value=[self.gaz.display.get(keys[0], " ".join(ctx.tokens[i:j]))],
-                                              resolved=keys, raw=" ".join(ctx.tokens[i:j])))
+        ctx.constraints.append(Constraint(
+            field="school", op=Op.IN,
+            value=[self.gaz.display.get(keys[0], " ".join(ctx.tokens[i:j])) for i, j, keys in chain],
+            resolved=[k for _, _, keys in chain for k in keys],
+            raw=" ".join(ctx.tokens[chain[0][0]:chain[-1][1]])))
 
     def _employers(self, ctx: _Ctx, target: str) -> None:
         mentions = self._mentions(ctx, self.gaz.company)

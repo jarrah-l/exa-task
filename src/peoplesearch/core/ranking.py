@@ -50,17 +50,27 @@ def fuse(
     graph_hits: list[GraphHit] | None,
     text_hits: list[TextHit] | None,
     weights: RankWeights = RankWeights(),
+    graph_filters: bool = True,
 ) -> list[Fused]:
     """Combine the two signal lists.
 
-    If the graph ran, its hits are the candidate set (hard constraints already applied) and text only
-    reorders them. If only text ran, text hits are the candidates.
+    If the graph applied hard constraints (``graph_filters``), its hits are the candidate set and text
+    only reorders them. Otherwise text hits are the candidates and graph hits (soft matches only)
+    just boost the ones they share.
     """
     text_by_entity = aggregate_text(text_hits or [])
     text_rank = {eid: i for i, eid in enumerate(text_by_entity)}
     fused: list[Fused] = []
 
-    if graph_hits is not None:
+    if graph_hits is not None and not graph_filters:
+        boosts = {g.id: g for g in graph_hits if g.soft_matches}
+        for eid, chunks in text_by_entity.items():
+            b = {"text": weights.text * _rrf(text_rank[eid])}
+            g = boosts.get(eid)
+            if g:
+                b["soft"] = weights.soft_match * g.soft_matches * _rrf(0)
+            fused.append(Fused(eid, sum(b.values()), b, g, chunks))
+    elif graph_hits is not None:
         w_graph = weights.graph_with_text if text_hits is not None else weights.graph_alone
         for i, g in enumerate(graph_hits):
             b = {"graph": w_graph * _rrf(i)}

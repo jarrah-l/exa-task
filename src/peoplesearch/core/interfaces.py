@@ -51,6 +51,9 @@ class TextStore(Protocol):
     ) -> list[TextHit]:
         """Hybrid (dense + lexical) search over one collection, best first."""
 
+    def fetch(self, collection: str, ids: Sequence[str]) -> list[TextHit]:
+        """The stored chunks of the given entities (unscored)."""
+
 
 class Embedder(Protocol):
     dim: int

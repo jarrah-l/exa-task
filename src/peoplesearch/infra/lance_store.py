@@ -61,6 +61,17 @@ class LanceTextStore:
 
     # ------------------------------------------------------------------ read
 
+    def fetch(self, collection: str, ids: Sequence[str]) -> list[TextHit]:
+        if not ids:
+            return []
+        rows = self._table(collection).search().where(f"entity_id IN ({_sql_list(ids)})").limit(len(ids) * 50).to_list()
+        return [self._hit(r, 0.0) for r in rows]
+
+    @staticmethod
+    def _hit(row: dict, score: float) -> TextHit:
+        meta = {k: v for k, v in row.items() if k not in BASE_COLUMNS and not k.startswith("_")}
+        return TextHit(row["entity_id"], row["chunk_id"], row["text"], score, meta)
+
     def search(
         self,
         collection: str,
@@ -84,8 +95,4 @@ class LanceTextStore:
         )
         if filters:
             q = q.where(" AND ".join(f"({f})" for f in filters), prefilter=True)
-        hits = []
-        for row in q.to_list():
-            meta = {k: v for k, v in row.items() if k not in BASE_COLUMNS and not k.startswith("_")}
-            hits.append(TextHit(row["entity_id"], row["chunk_id"], row["text"], float(row["_relevance_score"]), meta))
-        return hits
+        return [self._hit(row, float(row["_relevance_score"])) for row in q.to_list()]

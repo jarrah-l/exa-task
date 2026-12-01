@@ -23,14 +23,16 @@ class SearchPipeline:
         self.parser = parser
         self.executor = executor
 
-    async def search(self, query: str, k: int = 25, target: str | None = None) -> SearchResponse:
+    async def search(
+        self, query: str, k: int = 25, target: str | None = None, relax: bool = True
+    ) -> SearchResponse:
         t0 = time.perf_counter()
         plan = await self.parser.parse(query, target)
         t_parse = time.perf_counter()
         plan = self.domain.resolver.resolve(plan)
         ex = route(plan, self.domain.catalog)
         # Store clients are synchronous; keep them off the event loop.
-        out = await run_in_threadpool(self.executor.run, ex, k)
+        out = await run_in_threadpool(self.executor.run, ex, k, relax)
         timings = {
             "parse": round((t_parse - t0) * 1000, 1),
             **out.timings_ms,
