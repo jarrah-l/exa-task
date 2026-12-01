@@ -45,7 +45,7 @@ Rules:
 - required=true only for what the user explicitly states and the data can check. Vague qualifiers are soft (required=false).
 - Never invent constraints, and never emit a closed value the query does not clearly state ("devs" or "experienced" are not a seniority or function).
 - Prefer a field over text_query when one fits; text_query holds only what no field captures, phrased for semantic search (null if nothing is left).
-- temporal: current | past | former (used to, and no longer does) | any. "at X" is current; "former X", "used to", "left X" is former. Role words describing the same job as an employer share its temporal.
+- temporal: current | past | former (used to, and no longer does) | any. "at X" is current; "former X", "used to", "left X" is former. Temporal belongs to the words that state it: in "designers who used to work at X" only the employer is former and the role is any; a role is former only when the query says so ("former CTOs").
 - aggregate: "count" on a countable field ranks results by how many of their related records satisfy it, most first (still requiring at least one). Use it only when the user asks for the most / how many / a ranking by number; otherwise omit it.
 - limit: the number of results the user asks for ("top 5"); otherwise null."""
 
@@ -61,11 +61,11 @@ def closed_values(spec: FieldSpec, domain: Domain) -> list[str] | None:
 def _field_line(f: FieldSpec, domain: Domain) -> str:
     stats = (getattr(domain, "field_stats", None) or {}).get(f.name, {})
     ops = "/".join(o.value for o in f.ops)
-    line = f"- {f.name} ({','.join(f.targets)}; {ops}{'; temporal' if f.temporal else ''}): {f.description}."
+    line = f"- {f.name} ({f.kind.value}; {ops}{'; temporal' if f.temporal else ''}): {f.description}."
     if f.kind is FieldKind.CLOSED:
         counts = stats.get("values") or {}
         values = closed_values(f, domain) or []
-        line += " Values: " + ", ".join(f"{v} ({counts[v]})" if v in counts else v for v in values)
+        line += " Values: " + ", ".join(f"{v} ({counts[v]})" if v in counts else v for v in values) + "."
     elif f.kind is FieldKind.NUMBER and "p50" in stats:
         line += " Data: " + ", ".join(f"p{p} {stats[f'p{p}']:g}" for p in (10, 50, 90) if f"p{p}" in stats)
     elif f.example:
@@ -87,11 +87,14 @@ def render_prompt(domain: Domain) -> str:
         "Entity types (target):",
     ]
     lines += [f"- {e.name}: {e.description}" for e in domain.entities.values()]
-    for kind in FieldKind:
-        specs = [f for f in domain.catalog if f.kind is kind]
+    lines += ["", "Field kinds:"] + [f"- {k.value}: {KIND_INSTRUCTIONS[k]}" for k in FieldKind]
+    # Fields are listed under the target they constrain: with person and company fields interleaved the
+    # model borrowed company fields (e.g. a company's industry) for person queries.
+    for name in domain.entities:
+        specs = domain.catalog.for_target(name)
         if specs:
-            lines += ["", f"{kind.value.upper()} fields. {KIND_INSTRUCTIONS[kind]}"]
-            lines += [_field_line(f, domain) for f in specs]
+            lines += ["", f"Fields when target is {name}:"]
+            lines += [_field_line(f, domain) for f in sorted(specs, key=lambda f: list(FieldKind).index(f.kind))]
     lines += ["", RULES]
     if domain.llm_guidance:
         lines += ["", domain.llm_guidance.strip()]
@@ -154,6 +157,19 @@ def _aggregate(value: Any, spec: FieldSpec, negate: bool, plan: QueryPlan) -> Ag
     return agg
 
 
+def _for_target(spec: FieldSpec | None, target: str, catalog: FieldCatalog, plan: QueryPlan) -> FieldSpec | None:
+    """The field to use on ``target``. A field of another target is swapped for the one field of this target
+    that resolves against the same value vocabulary (a company's industry, asked of a person, is their
+    employer's industry); otherwise there is no such field."""
+    if spec is None or target in spec.targets:
+        return spec
+    twins = [f for f in catalog.for_target(target) if spec.vocab and f.vocab == spec.vocab and f.kind is spec.kind]
+    if len(twins) != 1:
+        return None
+    plan.notes.append(f"parser used {spec.name!r} on a {target}; read it as {twins[0].name!r}")
+    return twins[0]
+
+
 def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str | None, parser: str) -> QueryPlan:
     """Build a ``QueryPlan`` from untrusted JSON, keeping only what the catalog allows."""
     catalog: FieldCatalog = domain.catalog
@@ -164,8 +180,8 @@ def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str |
                      limit=_positive_int(raw.get("limit")))
     for c in raw.get("constraints") or []:
         try:
-            spec = catalog.get(c["field"])
-            if spec is None or tgt not in spec.targets:
+            spec = _for_target(catalog.get(c["field"]), tgt, catalog, plan)
+            if spec is None:
                 plan.notes.append(f"parser produced unsupported field {c.get('field')!r}; ignored")
                 continue
             op = Op(c.get("op") or spec.ops[0])

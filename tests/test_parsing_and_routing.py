@@ -159,14 +159,16 @@ def _prompt_domain(**kw) -> Domain:
                   llm_guidance=GUIDANCE, llm_examples=EXAMPLES, **kw)
 
 
-def test_prompt_groups_fields_by_kind_with_per_kind_instructions():
+def test_prompt_lists_fields_per_target_with_per_kind_instructions():
     from peoplesearch.core.parsing import render_prompt
 
     prompt = render_prompt(_prompt_domain())
-    for kind in ("ENTITY", "CLOSED", "TAGS", "TEXT", "NUMBER", "PLACE", "EXEMPLAR"):
-        assert f"\n{kind} fields." in prompt
+    for kind in ("entity", "closed", "tags", "text", "number", "place", "exemplar"):
+        assert f"\n- {kind}: " in prompt
+    person, company = prompt.index("Fields when target is person:"), prompt.index("Fields when target is company:")
+    assert person < prompt.index("- employer_industry (tags") < company < prompt.index("- industry (tags")
     assert "spelling out abbreviations" in prompt and "soft ranges" in prompt
-    assert len(prompt) < 7000 and prompt.count("\nQuery:") <= 4
+    assert len(prompt) < 7500 and prompt.count("\nQuery:") <= 4
 
 
 def test_prompt_uses_field_stats_and_has_no_vocabulary_patches():
@@ -253,3 +255,15 @@ def test_llm_replies_persist_across_instances(tmp_path):
     for _ in range(2):  # two "server processes"
         plan = asyncio.run(LLMParser(domain, client, "m", disk_cache=DiskCache(path, "p")).parse("q"))
     assert len(calls) == 1 and plan.text_query == "x"
+
+
+def test_company_field_on_a_person_is_read_as_the_field_with_the_same_vocabulary():
+    from peoplesearch.core.parsing import validate_plan
+
+    raw = {"target": "person", "constraints": [
+        {"field": "industry", "op": "match", "value": ["artificial intelligence"], "required": True},
+        {"field": "headcount", "op": "range", "value": [100, None]}]}
+    plan = validate_plan(raw, "devs at ai companies", _prompt_domain(), None, "llm")
+    assert [c.field for c in plan.constraints] == ["employer_industry"]
+    assert any("read it as 'employer_industry'" in n for n in plan.notes)
+    assert any("unsupported field 'headcount'" in n for n in plan.notes)
