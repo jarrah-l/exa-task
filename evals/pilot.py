@@ -33,8 +33,10 @@ from llm import BudgetExceeded, OpenRouter
 from searchers import _Bm25Index
 
 HERE = Path(__file__).parent
-DEFAULT_SCREENERS = ["openai/gpt-oss-120b", "openai/gpt-5-nano@low", "openai/gpt-5-mini@minimal"]
-DEFAULT_SCORERS = ["jev:typesafe/jev-1.14", "rerank:cohere/rerank-v3.5"]
+# Cheap chat screeners from the Dec 2026 OpenRouter price list, plus gpt-5-mini@minimal as a quality reference.
+DEFAULT_SCREENERS = ["openai/gpt-oss-120b", "openai/gpt-5-nano@low", "deepseek/deepseek-v4.1-flash-1017",
+                     "qwen/qwen3.7-flash", "openai/gpt-5-mini@minimal"]
+DEFAULT_SCORERS = ["jev:typesafe/jev-1.14", "rerank:cohere/rerank-5-fast", "rerank:mongodb/rerank-3-lite"]
 RECALL_TARGETS = (1.0, 0.98, 0.95)
 
 

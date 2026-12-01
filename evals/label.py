@@ -45,7 +45,7 @@ QRELS = HERE / "qrels"
 MIN_TRUTH, MAX_TRUTH = 2, 300
 
 DEFAULT_TRIAGE_MODEL = "openai/gpt-5@medium"
-DEFAULT_SCREEN_MODEL = "google/gemini-2.5-flash-lite"
+DEFAULT_SCREEN_MODEL = "openai/gpt-oss-120b"  # provisional until pilot 2 picks one; Gemini is blocked by the account's zero-data-retention setting
 DEFAULT_JUDGE_MODEL = "openai/gpt-5-mini@low"
 
 CORPUS_FACTS = """The dataset holds about 4,900 LinkedIn-style person profiles and 5,000 company records.
