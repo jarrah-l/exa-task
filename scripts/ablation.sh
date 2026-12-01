@@ -14,7 +14,7 @@ export OPENROUTER_KEY_FILE="${OPENROUTER_KEY_FILE:-/Users/work_trial/query_route
 [ -f "$OPENROUTER_KEY_FILE" ] || export OPENROUTER_KEY_FILE=.secrets/no_key
 
 SETS="sets/synthetic.jsonl sets/sample_people.jsonl sets/sample_companies.jsonl"
-LABEL="embedder: ${PS_EMBEDDER:-openai}"
+LABEL="embedder: ${PS_EMBED_MODEL:-openai/text-embedding-3-small}"
 
 # A one-off container from the API image on the compose network: it reaches the API as http://api:8000.
 evals() {
