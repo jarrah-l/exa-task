@@ -139,3 +139,22 @@ def test_speculative_parser_falls_back_on_deadline():
 
     plan = asyncio.run(SpeculativeParser(Fast(), Slow(), deadline_ms=50).parse("q"))
     assert plan.parser == "fast" and plan.notes
+
+
+def test_llm_plan_values_are_mapped_onto_closed_vocabularies():
+    from types import SimpleNamespace
+
+    from peoplesearch.core.parsing import validate_plan
+    from peoplesearch.domain.people.catalog import CATALOG
+
+    domain = SimpleNamespace(catalog=CATALOG, entities={"person": None}, default_target="person")
+
+    raw = {"constraints": [
+        {"field": "seniority", "op": "in", "value": ["Director", "VP", "chief", "wizard"], "temporal": "current"},
+        {"field": "function", "op": "in", "value": ["sales"], "temporal": "current"},
+    ]}
+    plan = validate_plan(raw, "q", domain, "person", parser="llm")
+    seniority, function = plan.constraints
+    assert seniority.value == ["Director", "President/Vice President", "C-Level"]
+    assert function.value == ["Sales"]
+    assert any("wizard" in n for n in plan.notes)
