@@ -17,6 +17,7 @@ import numpy as np
 from lancedb.index import FTS
 from lancedb.rerankers import RRFReranker
 
+from peoplesearch.core import trace
 from peoplesearch.core.interfaces import Embedder, TextHit
 from peoplesearch.infra.embedding_cache import EmbeddingCache
 
@@ -108,17 +109,27 @@ class LanceTextStore:
             if not restrict_ids:
                 return []
             filters.append(f"entity_id IN ({_sql_list(restrict_ids)})")
-        table = self._table(collection)
+        where_sql = " AND ".join(f"({f})" for f in filters) or None
         if mode != "lexical" and vector is None:
             vector = self.embedder.embed_query(text)
+        hits = self._run(collection, mode, text, vector, limit, where_sql)
+        if trace.active():
+            lists = {mode: [_trace_hit(h) for h in hits]}
+            t0 = time.perf_counter()
+            if mode == "hybrid":
+                # Re-run each half on its own so the two lists RRF fused can be inspected (debug only).
+                for half in ("vector", "lexical"):
+                    lists[half] = [_trace_hit(h) for h in self._run(collection, half, text, vector, limit, where_sql)]
+            trace.record("text", collection=collection, query=text, mode=mode, limit=limit,
+                         where=where_sql and where_sql[:300], lists=lists,
+                         debug_extra_ms=round((time.perf_counter() - t0) * 1000, 1))
+        return hits
+
+    def _run(self, collection: str, mode: str, text: str, vector: np.ndarray | None, limit: int,
+             where_sql: str | None) -> list[TextHit]:
+        table = self._table(collection)
         if mode == "hybrid":
-            q = (
-                table.search(query_type="hybrid")
-                .vector(vector)
-                .text(text)
-                .limit(limit)
-                .rerank(self.reranker)
-            )
+            q = table.search(query_type="hybrid").vector(vector).text(text).limit(limit).rerank(self.reranker)
             score_of = lambda row: float(row["_relevance_score"])  # noqa: E731
         elif mode == "vector":
             q = table.search(vector, query_type="vector").limit(limit)
@@ -128,6 +139,10 @@ class LanceTextStore:
             score_of = lambda row: float(row["_score"])  # noqa: E731
         else:
             raise ValueError(f"unknown text search mode {mode!r}")
-        if filters:
-            q = q.where(" AND ".join(f"({f})" for f in filters), prefilter=True)
+        if where_sql:
+            q = q.where(where_sql, prefilter=True)
         return [self._hit(row, score_of(row)) for row in q.to_list()]
+
+def _trace_hit(h: TextHit) -> dict:
+    return {"id": h.entity_id, "name": h.meta.get("name"), "chunk_id": h.chunk_id, "kind": h.meta.get("kind"),
+            "score": round(h.score, 6), "text": h.text[:240]}

@@ -33,3 +33,5 @@ class SearchResponse(BaseModel):
     results: list[Result]
     notes: list[str] = Field(default_factory=list)
     timings_ms: dict[str, float] = Field(default_factory=dict)
+    # Intermediate steps, in order, when requested with debug=true (see core.trace); null otherwise.
+    trace: list[dict[str, Any]] | None = None

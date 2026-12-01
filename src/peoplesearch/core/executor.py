@@ -8,6 +8,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
+from . import trace
 from .catalog import FieldCatalog
 from .domain import Domain
 from .interfaces import GraphHit, TextHit
@@ -20,6 +21,8 @@ from .text import make_snippet
 # How many text hits (chunks) to pull before grouping by entity. Chunks are per-record (e.g. per job),
 # so we over-fetch relative to k to still have k distinct entities after grouping.
 TEXT_OVERFETCH = 8
+# Longest ranked lists kept in a debug trace; deeper ranks rarely matter and bloat the payload.
+TRACE_DEPTH = 200
 
 
 @dataclass
@@ -73,6 +76,9 @@ class Executor:
         if graph_constraints:
             with timer("graph"):
                 graph_hits = self.domain.graph.find(ex.target, graph_constraints, self.max_graph_candidates)
+            trace.record("graph", constraints=[c.model_dump(mode="json") for c in graph_constraints],
+                         filters=any(c.required for c in graph_constraints), total=len(graph_hits),
+                         lists={"graph": [_graph_hit(g) for g in graph_hits[:TRACE_DEPTH]]})
             if not graph_hits and graph_filters:
                 notes.append("No matches for the required constraints.")
                 return ExecutionResult([], notes, timer.timings)
@@ -96,9 +102,15 @@ class Executor:
                 )
 
         with timer("rank"):
-            fused = fuse(graph_hits, text_hits, self.weights, graph_filters)[:k]
+            fused = fuse(graph_hits, text_hits, self.weights, graph_filters)
+            trace.record("fuse", graph_filters=graph_filters, total=len(fused), k=k,
+                         lists={"fused": [{"id": f.id, "score": round(f.score, 6), "breakdown": f.breakdown}
+                                          for f in fused[:TRACE_DEPTH]]})
+            fused = fused[:k]
             cards = self.domain.graph.describe(ex.target, [f.id for f in fused])
             results = [self._to_result(f, ex, cards.get(f.id, {})) for f in fused]
+        if trace.active():
+            self._trace_names(ex.target)
         return ExecutionResult(results, notes, timer.timings)
 
     # ------------------------------------------------------------------ stages
@@ -124,6 +136,9 @@ class Executor:
                 names.append(h.meta.get("name", h.entity_id))
         label = c.value.get("name", seed) if isinstance(c.value, dict) else seed
         notes.append(f"{c.field} '{label[:60]}' expanded to {len(ids)} matches: {', '.join(names[:8])}…")
+        trace.record("expand", field=c.field, seed=seed[:300], seeded_by="stored entity" if seed_vector is not None
+                     else "text", collection=spec.expansion.collection, rewritten_to=spec.expansion.rewrite_to[ex.target],
+                     lists={"expansion": [{"id": i, "name": n} for i, n in zip(ids, names)]})
         return Constraint(
             field=spec.expansion.rewrite_to[ex.target],
             op=Op.IN,
@@ -134,6 +149,13 @@ class Executor:
             required=c.required,
             raw=c.raw,
         )
+
+    def _trace_names(self, target: str) -> None:
+        """Add display names for every entity in the trace's ranked lists, so a debugger can read them."""
+        ids = {hit["id"] for event in trace.current().events for hits in event.get("lists", {}).values()
+               for hit in hits}
+        cards = self.domain.graph.describe(target, list(ids))
+        trace.record("names", names={i: card.get("name") for i, card in cards.items()})
 
     # ------------------------------------------------------------------ output
 
@@ -156,3 +178,7 @@ class Executor:
             evidence=evidence,
             score_breakdown={k: round(v, 6) for k, v in f.breakdown.items()},
         )
+
+
+def _graph_hit(g: GraphHit) -> dict:
+    return {"id": g.id, "soft_matches": g.soft_matches, "prior": g.prior, "evidence": [e.text for e in g.evidence]}

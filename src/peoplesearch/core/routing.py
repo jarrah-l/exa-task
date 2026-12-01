@@ -9,7 +9,7 @@ fields are searched as text, and with no text search left, only the graph constr
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 from .backends import Backends
 from .catalog import Backend, FieldCatalog
@@ -38,6 +38,17 @@ class ExecutionPlan:
         if self.text_query:
             stages.append("text" if self.text_mode == "hybrid" else f"text({self.text_mode})")
         return "→".join(stages) or "empty"
+
+    def to_dict(self) -> dict:
+        """JSON-friendly copy of every field, for debug traces."""
+        def plain(value):
+            if isinstance(value, list):
+                return [plain(v) for v in value]
+            if isinstance(value, Constraint):
+                return value.model_dump(mode="json")
+            return value
+
+        return {f.name: plain(getattr(self, f.name)) for f in fields(self)}
 
 
 def _as_text(value) -> str:
