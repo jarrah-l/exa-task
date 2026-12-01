@@ -1,0 +1,72 @@
+"""Abstract interfaces between the generic pipeline and its pluggable parts.
+
+The core never imports a concrete store, model or corpus. A *domain* (see ``core.domain``) supplies
+implementations of these protocols; infra modules supply reusable building blocks for them.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Protocol, Sequence
+
+import numpy as np
+
+from .plan import Constraint, QueryPlan
+from .results import Evidence
+
+
+@dataclass
+class GraphHit:
+    id: str
+    evidence: list[Evidence] = field(default_factory=list)
+    soft_matches: int = 0  # how many soft (non-required) constraints this entity satisfied
+    prior: float = 0.0  # query-independent quality prior, used only to break ties
+
+
+@dataclass
+class TextHit:
+    entity_id: str
+    chunk_id: str
+    text: str
+    score: float
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+class GraphStore(Protocol):
+    def find(self, target: str, constraints: Sequence[Constraint], limit: int) -> list[GraphHit]:
+        """Entities of type ``target`` satisfying every required constraint (soft ones only score)."""
+
+    def describe(self, target: str, ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Display fields for the given entities."""
+
+
+class TextStore(Protocol):
+    def search(
+        self,
+        collection: str,
+        text: str,
+        limit: int,
+        restrict_ids: Sequence[str] | None = None,
+        where: str | None = None,
+    ) -> list[TextHit]:
+        """Hybrid (dense + lexical) search over one collection, best first."""
+
+
+class Embedder(Protocol):
+    dim: int
+
+    def embed_documents(self, texts: Sequence[str]) -> np.ndarray: ...
+
+    def embed_query(self, text: str) -> np.ndarray: ...
+
+
+class QueryParser(Protocol):
+    name: str
+
+    async def parse(self, query: str, target: str | None = None) -> QueryPlan:
+        """Turn a natural-language query into a plan. ``target`` forces the result entity type."""
+
+
+class Resolver(Protocol):
+    def resolve(self, plan: QueryPlan) -> QueryPlan:
+        """Attach entity ids to constraint values (e.g. company names -> company keys)."""

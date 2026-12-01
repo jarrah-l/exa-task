@@ -1,0 +1,52 @@
+"""Runtime configuration, read from environment variables (prefix ``PS_``) or a ``.env`` file."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="PS_", env_file=".env", extra="ignore")
+
+    # --- data & storage ---------------------------------------------------
+    data_dir: Path = Path("data")  # raw corpus files (people*.jsonl, companies*.jsonl)
+    index_dir: Path = Path("var/lancedb")  # LanceDB lives on local disk; it is embedded, not a server
+
+    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_user: str = "neo4j"
+    neo4j_password: str = "peoplesearch"
+
+    # --- embeddings -------------------------------------------------------
+    embedder: str = "fastembed"  # fastembed | wordllama | openai
+    embed_model: str = "BAAI/bge-small-en-v1.5"
+
+    # --- LLM query parser (any OpenAI-compatible endpoint; OpenRouter by default) ---
+    llm_enabled: bool = True
+    llm_base_url: str = "https://openrouter.ai/api/v1"
+    llm_model: str = "openai/gpt-oss-120b"
+    # OpenRouter provider routing: prefer the fastest hosts for this model. Comma separated.
+    llm_providers: str = "Cerebras,Groq"
+    llm_api_key: str | None = None
+    # The key is read from this file when llm_api_key is unset, so it never has to live in env/config.
+    llm_api_key_file: Path | None = Path("/Users/work_trial/query_router/open_router_key")
+    # How long the pipeline waits for the LLM plan before falling back to the rule-based plan.
+    llm_deadline_ms: int = 650
+
+    # --- search -----------------------------------------------------------
+    default_k: int = 25
+    max_graph_candidates: int = 2000
+
+    def resolved_llm_key(self) -> str | None:
+        if self.llm_api_key:
+            return self.llm_api_key.strip()
+        if self.llm_api_key_file and self.llm_api_key_file.is_file():
+            return self.llm_api_key_file.read_text().strip() or None
+        return None
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
