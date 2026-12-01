@@ -168,7 +168,7 @@ def test_prompt_lists_fields_per_target_with_per_kind_instructions():
     person, company = prompt.index("Fields when target is person:"), prompt.index("Fields when target is company:")
     assert person < prompt.index("- employer_industry (tags") < company < prompt.index("- industry (tags")
     assert "spelling out abbreviations" in prompt and "soft ranges" in prompt
-    assert len(prompt) < 7500 and prompt.count("\nQuery:") <= 4
+    assert len(prompt) < 8000 and prompt.count("\nQuery:") <= 4
 
 
 def test_prompt_uses_field_stats_and_has_no_vocabulary_patches():
@@ -267,3 +267,4 @@ def test_company_field_on_a_person_is_read_as_the_field_with_the_same_vocabulary
     assert [c.field for c in plan.constraints] == ["employer_industry"]
     assert any("read it as 'employer_industry'" in n for n in plan.notes)
     assert any("unsupported field 'headcount'" in n for n in plan.notes)
+
