@@ -36,6 +36,9 @@ class Domain:
     # Prompt material for the LLM parser: free-form guidance plus (query, plan-json) examples.
     llm_guidance: str = ""
     llm_examples: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    # Share of each entity type with a value for a field, keyed (entity, field) and measured on the
+    # data. Lets the core explain results that strict filters on sparse fields leave out.
+    field_coverage: dict[tuple[str, str], float] = field(default_factory=dict)
 
     def entity(self, name: str | None) -> EntitySpec:
         return self.entities.get(name or self.default_target) or self.entities[self.default_target]
