@@ -1,4 +1,4 @@
-"""Query understanding: a generic LLM parser and the speculative parser that races it against rules.
+"""Query understanding: a generic LLM parser and the speculative parser that races it against a fast fallback.
 
 The LLM prompt is generated from the domain's field catalog, so the parser itself holds no
 knowledge of the corpus. Output is validated against the catalog; anything invalid is dropped
@@ -16,7 +16,7 @@ from collections import OrderedDict
 from typing import Any, Callable
 
 from . import trace
-from .catalog import FieldCatalog, FieldSpec
+from .catalog import FieldCatalog, FieldKind, FieldSpec
 from .domain import Domain
 from .interfaces import KeyValueCache, QueryParser
 from .plan import Constraint, Op, QueryPlan, Temporal
@@ -24,38 +24,75 @@ from .plan import Constraint, Op, QueryPlan, Temporal
 log = logging.getLogger(__name__)
 
 
+# What the model is told per field kind. Resolution against the data is chosen by kind, so the
+# prompt explains kinds once instead of explaining fields one by one.
+KIND_INSTRUCTIONS: dict[FieldKind, str] = {
+    FieldKind.ENTITY: "Names as the user writes them (a company, a school); they are looked up in the data.",
+    FieldKind.CLOSED: "Pick only from the listed values (count = records having it), and only when the query "
+                      "clearly states one. Otherwise leave the field out.",
+    FieldKind.TAGS: "Give one or more short descriptive phrases for the category, spelling out abbreviations and "
+                    "omitting generic head nouns like 'companies' or 'startups' (the user's 'ai' becomes "
+                    "'artificial intelligence').",
+    FieldKind.NUMBER: "Ranges [min, max], null for an open end. Vague words ('experienced', 'large', "
+                      "'early-stage') become soft ranges (required=false) based on the data's spread where shown.",
+    FieldKind.PLACE: "Places as the user wrote them.",
+    FieldKind.TEXT: "The user's own phrase, not a list of synonyms.",
+    FieldKind.EXEMPLAR: "An example the user names: its name and a one-line description of what it is.",
+}
+
+RULES = """\
+Rules:
+- required=true only for what the user explicitly states and the data can check. Vague qualifiers are soft (required=false).
+- Never invent constraints, and never emit a closed value the query does not clearly state ("devs" or "experienced" are not a seniority or function).
+- Prefer a field over text_query when one fits; text_query holds only what no field captures, phrased for semantic search (null if nothing is left).
+- temporal: current | past | former (used to, and no longer does) | any. "at X" is current; "former X", "used to", "left X" is former. Role words describing the same job as an employer share its temporal."""
+
+
+def closed_values(spec: FieldSpec, domain: Domain) -> list[str] | None:
+    """Allowed values of a closed field: the data's own (from field_stats.json) when known, else the catalog's."""
+    counts = (getattr(domain, "field_stats", None) or {}).get(spec.name, {}).get("values")
+    if counts:
+        return sorted(counts, key=lambda v: -counts[v])
+    return list(spec.allowed_values) if spec.allowed_values else None
+
+
+def _field_line(f: FieldSpec, domain: Domain) -> str:
+    stats = (getattr(domain, "field_stats", None) or {}).get(f.name, {})
+    ops = "/".join(o.value for o in f.ops)
+    line = f"- {f.name} ({','.join(f.targets)}; {ops}{'; temporal' if f.temporal else ''}): {f.description}."
+    if f.kind is FieldKind.CLOSED:
+        counts = stats.get("values") or {}
+        values = closed_values(f, domain) or []
+        line += " Values: " + ", ".join(f"{v} ({counts[v]})" if v in counts else v for v in values)
+    elif f.kind is FieldKind.NUMBER and "p50" in stats:
+        line += " Data: " + ", ".join(f"p{p} {stats[f'p{p}']:g}" for p in (10, 50, 90) if f"p{p}" in stats)
+    elif f.example:
+        line += f" Example: {f.example}"
+    return line
+
+
 def render_prompt(domain: Domain) -> str:
-    """System prompt describing the plan schema, built from the catalog and domain guidance."""
+    """System prompt describing the plan schema, built from the catalog (grouped by field kind) and guidance."""
     lines = [
         "You convert search queries into a JSON query plan. Reply with JSON only.",
         "",
         'Schema: {"target": <entity type>, "constraints": [{"field", "op", "value", "temporal", '
         '"negate", "required"}], "text_query": <string or null>}',
+        "Ops: in = exact values/names; match = phrases; range = [min, max]; similar = {\"name\", \"description\"}.",
         "",
         "Entity types (target):",
     ]
-    for e in domain.entities.values():
-        lines.append(f"- {e.name}: {e.description}")
-    lines += ["", "Fields (field: applies to | ops | description):"]
-    for f in domain.catalog:
-        extra = f" Allowed values: {', '.join(f.allowed_values)}." if f.allowed_values else ""
-        temporal = " Supports temporal." if f.temporal else ""
-        ex = f" Example value: {f.example}." if f.example else ""
-        ops = "/".join(o.value for o in f.ops)
-        lines.append(f"- {f.name}: {','.join(f.targets)} | {ops} | {f.description}{extra}{temporal}{ex}")
-    lines += [
-        "",
-        "Ops: in = list of exact values/names; match = list of keywords or phrases (include synonyms); "
-        "range = [min, max] with null for open ends; similar = {\"name\": ..., \"description\": ...}.",
-        "temporal: current | past | former (used to, and no longer does) | any. Default any.",
-        "required: true for things the user insists on; false for preferences.",
-        "text_query: whatever the user wants that no field captures (topics, skills, what they work on), "
-        "phrased for semantic search. null if nothing is left.",
-        "",
-        domain.llm_guidance,
-    ]
+    lines += [f"- {e.name}: {e.description}" for e in domain.entities.values()]
+    for kind in FieldKind:
+        specs = [f for f in domain.catalog if f.kind is kind]
+        if specs:
+            lines += ["", f"{kind.value.upper()} fields. {KIND_INSTRUCTIONS[kind]}"]
+            lines += [_field_line(f, domain) for f in specs]
+    lines += ["", RULES]
+    if domain.llm_guidance:
+        lines += ["", domain.llm_guidance.strip()]
     for q, plan in domain.llm_examples:
-        lines += ["", f"Query: {q}", f"Plan: {json.dumps(plan)}"]
+        lines += ["", f"Query: {q}", f"Plan: {json.dumps(plan, separators=(',', ':'))}"]
     return "\n".join(lines)
 
 
@@ -74,17 +111,17 @@ def _coerce_value(op: Op, value: Any) -> Any:
     return value
 
 
-def _canonical_values(spec: FieldSpec, values: list[str]) -> tuple[list[str], list[str]]:
-    """Map values onto the field's closed vocabulary (case-insensitive, then aliases)."""
-    by_lower = {v.lower(): v for v in spec.allowed_values or ()}
-    out, unknown = [], []
+def _canonical_values(allowed: list[str], values: list[str]) -> tuple[list[str], list[str]]:
+    """Map values onto the closed vocabulary, ignoring case. Returns (known, unknown)."""
+    by_lower = {v.lower(): v for v in allowed}
+    known, unknown = [], []
     for v in values:
-        key = v.lower().strip()
-        matches = (by_lower[key],) if key in by_lower else spec.value_aliases.get(key, ())
-        if not matches:
+        match = by_lower.get(v.lower().strip())
+        if match is None:
             unknown.append(v)
-        out.extend(m for m in matches if m not in out)
-    return out, unknown
+        elif match not in known:
+            known.append(match)
+    return known, unknown
 
 
 def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str | None, parser: str) -> QueryPlan:
@@ -105,8 +142,9 @@ def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str |
                 op = spec.ops[0]
             temporal = Temporal(c.get("temporal") or "any") if spec.temporal else Temporal.ANY
             value = _coerce_value(op, c.get("value"))
-            if spec.allowed_values and isinstance(value, list):
-                value, unknown = _canonical_values(spec, value)
+            allowed = closed_values(spec, domain) if spec.kind is FieldKind.CLOSED else None
+            if allowed and isinstance(value, list):
+                value, unknown = _canonical_values(allowed, value)
                 if unknown:
                     plan.notes.append(f"ignored unknown {spec.name} values {unknown}")
             if value in ([], None, {}):
@@ -172,9 +210,9 @@ class LLMParser:
 
 
 class SpeculativeParser:
-    """Runs the rule parser and the LLM parser together; uses the LLM plan if it lands in time.
+    """Runs the fallback parser and the LLM parser together; uses the LLM plan if it lands in time.
 
-    The rule plan is always available within milliseconds, which bounds latency. A late LLM call is
+    The fallback plan is always available within milliseconds, which bounds latency. A late LLM call is
     *not* cancelled: it finishes in the background and fills the LLM cache, so a repeated query gets
     the better plan.
     """

@@ -6,7 +6,7 @@ from peoplesearch.core.catalog import Backend, Expansion, FieldCatalog, FieldKin
 from peoplesearch.core.domain import EntitySpec
 from peoplesearch.core.plan import Op
 
-from .vocab import FUNCTION_TERMS, SENIORITY_LEVELS, SENIORITY_TERMS
+from .vocab import SENIORITY_LEVELS
 
 PERSON, COMPANY = "person", "company"
 PERSON_COLLECTION, COMPANY_COLLECTION = "person_chunks", "company_docs"
@@ -38,10 +38,9 @@ CATALOG = FieldCatalog.of(
     FieldSpec("title", Backend.TEXT, "the role/job the person does, as the user phrased it (matched semantically)",
               (Op.MATCH,), (PERSON,), scope=JOB, temporal=True, example='["backend engineer"]', kind=FieldKind.TEXT),
     FieldSpec("seniority", Backend.GRAPH, "seniority level of the role", (Op.IN,), (PERSON,),
-              scope=JOB, temporal=True, allowed_values=SENIORITY_LEVELS, value_aliases=SENIORITY_TERMS, kind=FieldKind.CLOSED),
+              scope=JOB, temporal=True, allowed_values=SENIORITY_LEVELS, kind=FieldKind.CLOSED),
     FieldSpec("function", Backend.GRAPH, "department/function of the role", (Op.IN,), (PERSON,),
-              scope=JOB, temporal=True, allowed_values=FUNCTIONS,
-              value_aliases={term: (value,) for term, value in FUNCTION_TERMS.items()}, kind=FieldKind.CLOSED),
+              scope=JOB, temporal=True, allowed_values=FUNCTIONS, kind=FieldKind.CLOSED),
     FieldSpec("employer_industry", Backend.GRAPH, "industry keywords of the employer", (Op.MATCH,), (PERSON,),
               scope=JOB, temporal=True, example='["insurance"]', kind=FieldKind.TAGS, vocab="company_tags"),
     FieldSpec("employer_size", Backend.GRAPH, "employer headcount range", (Op.RANGE,), (PERSON,),

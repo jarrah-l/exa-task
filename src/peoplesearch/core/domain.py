@@ -49,6 +49,8 @@ class Domain:
     # Share of each entity type with a value for a field, keyed (entity, field) and measured on the
     # data. Lets the core explain results that strict filters on sparse fields leave out.
     field_coverage: dict[tuple[str, str], float] = field(default_factory=dict)
+    # Data-derived value statistics per field (closed-value counts, numeric percentiles) for the LLM prompt.
+    field_stats: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     # Value vocabularies for TAGS fields, by name (see core.vocab); resolution skips any that are missing.
     vocabs: dict[str, VocabIndex] = field(default_factory=dict)
