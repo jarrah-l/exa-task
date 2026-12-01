@@ -56,6 +56,7 @@ class TextStore(Protocol):
 
 
 class Embedder(Protocol):
+    name: str  # identifies the model; vectors from different names are incompatible
     dim: int
 
     def embed_documents(self, texts: Sequence[str]) -> np.ndarray: ...

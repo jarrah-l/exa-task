@@ -20,6 +20,7 @@ class FastEmbedEmbedder:
         from fastembed import TextEmbedding
 
         self.model = TextEmbedding(model)
+        self.name = model
         self.workers = max(1, workers)
         self.batch_size = batch_size
         self.dim = len(next(iter(self.model.embed(["probe"]))))
@@ -46,6 +47,7 @@ class WordLlamaEmbedder:
         from wordllama import WordLlama
 
         self.model = WordLlama.load(cache_dir=Path(wordllama.__file__).parent, disable_download=True)
+        self.name = "wordllama-l2-supercat"
         self.dim = int(self.model.embed(["probe"]).shape[1])
 
     def embed_documents(self, texts: Sequence[str]) -> np.ndarray:
@@ -61,6 +63,7 @@ class OpenAIEmbedder:
     def __init__(self, client, model: str = "text-embedding-3-small"):
         self.client = client
         self.model = model
+        self.name = f"openai-{model}"
         self.dim = len(self.embed_query("probe"))
 
     def embed_documents(self, texts: Sequence[str]) -> np.ndarray:

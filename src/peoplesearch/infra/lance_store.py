@@ -17,6 +17,7 @@ from lancedb.index import FTS
 from lancedb.rerankers import RRFReranker
 
 from peoplesearch.core.interfaces import Embedder, TextHit
+from peoplesearch.infra.embedding_cache import EmbeddingCache
 
 log = logging.getLogger(__name__)
 
@@ -47,15 +48,17 @@ class LanceTextStore:
         """(Re)create a collection. Rows need chunk_id, entity_id, text; vectors are computed here.
 
         Rows are embedded and written in chunks so peak memory stays bounded by ``chunk`` rows'
-        worth of vectors and activations, whatever the corpus size.
+        worth of vectors and activations, whatever the corpus size. Embeddings go through a
+        persistent cache, so an interrupted ingest resumes instead of starting over.
         """
+        cache = EmbeddingCache(self.db, self.embedder)
         table = None
         t0 = time.perf_counter()
         for i in range(0, len(rows), chunk):
             part = rows[i : i + chunk]
             log.info("%s: embedding %d–%d of %d (%.0fs elapsed)", name, i, min(i + chunk, len(rows)), len(rows),
                      time.perf_counter() - t0)
-            vectors = self.embedder.embed_documents([r["text"] for r in part])
+            vectors = cache.embed([r["text"] for r in part])
             part = [{**r, "vector": v} for r, v in zip(part, vectors)]
             if table is None:
                 table = self.db.create_table(name, part, mode="overwrite")
