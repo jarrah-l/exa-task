@@ -42,7 +42,7 @@ def render_prompt(domain: Domain) -> str:
         temporal = " Supports temporal." if f.temporal else ""
         ex = f" Example value: {f.example}." if f.example else ""
         if f.countable:
-            ex += f" Countable: aggregate=count ranks by the number of {f.countable}."
+            ex += f" Countable (scope {f.scope})."
         ops = "/".join(o.value for o in f.ops)
         lines.append(f"- {f.name}: {','.join(f.targets)} | {ops} | {f.description}{extra}{temporal}{ex}")
     lines += [
@@ -51,8 +51,10 @@ def render_prompt(domain: Domain) -> str:
         "range = [min, max] with null for open ends; similar = {\"name\": ..., \"description\": ...}.",
         "temporal: current | past | former (used to, and no longer does) | any. Default any.",
         "required: true for things the user insists on; false for preferences.",
-        "aggregate: \"count\" only on a countable field, when the user asks for the most / how many / "
-        "ranking by number (\"companies that hired the most ex-Google engineers\"); otherwise omit it.",
+        "aggregate: \"count\" ranks results by how many of their related records (in that field's scope) "
+        "satisfy the constraint, most first; it still requires at least one. Use it on a countable field when "
+        "the user asks for the most / how many / ranking by number (\"companies that hired the most "
+        "ex-Google engineers\", \"people who worked at the most FAANG companies\"); otherwise omit it.",
         "limit: the number of results the user asks for (\"top 5\"); otherwise null.",
         "text_query: whatever the user wants that no field captures (topics, skills, what they work on), "
         "phrased for semantic search. null if nothing is left.",

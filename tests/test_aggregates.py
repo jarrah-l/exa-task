@@ -54,7 +54,7 @@ def test_validation_keeps_aggregates_only_on_countable_fields():
 
 def test_prompt_explains_aggregates():
     prompt = render_prompt(_domain())
-    assert '"aggregate"' in prompt and "Countable:" in prompt
+    assert '"aggregate"' in prompt and "Countable (scope staff)" in prompt
 
 
 def test_counted_company_cypher_aggregates_people():
@@ -72,3 +72,23 @@ def test_count_leads_ranking_and_text_breaks_ties():
     ranked = fuse(graph, text)
     assert [f.id for f in ranked] == ["a", "c", "b"]
     assert ranked[0].breakdown["count"] == 14 and abs(sum(ranked[0].breakdown.values()) - ranked[0].score) < 1e-9
+
+
+def test_countability_comes_from_the_schema():
+    # Any field on a related record (one with a scope) can be counted; fields on the entity itself can't.
+    assert CATALOG.get("employer").countable and CATALOG.get("staff_school").countable
+    assert not CATALOG.get("location").countable and not CATALOG.get("headcount").countable
+
+
+def test_counted_person_cypher_counts_distinct_employers():
+    from peoplesearch.domain.people.graph import compile_person_query
+    cs = [Constraint(field="employer", op=Op.IN, value=["Google", "Meta"], resolved=["1", "7"],
+                     aggregate=Aggregate.COUNT),
+          Constraint(field="location", op=Op.MATCH, value=["san francisco"])]
+    cypher, _, _ = compile_person_query(cs, 10)
+    assert "count(DISTINCT c0) AS n" in cypher and "ORDER BY n DESC" in cypher
+
+
+def test_rules_leave_most_in_person_queries_alone():
+    plan = PARSER.parse_sync("most senior engineers at google")
+    assert all(c.aggregate is None for c in plan.constraints)

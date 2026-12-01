@@ -92,7 +92,8 @@ class RuleParser:
         self._places(ctx, target)
         if target == PERSON:
             self._roles(ctx)
-        self._aggregate(ctx)
+        if target == COMPANY:
+            self._aggregate(ctx)
 
         plan = QueryPlan(query=query, target=target, constraints=ctx.constraints, limit=ctx.limit, parser=self.name)
         plan.text_query = self._residual(ctx)
@@ -264,7 +265,10 @@ class RuleParser:
 
     @staticmethod
     def _aggregate(ctx: _Ctx) -> None:
-        """'companies that hire the most from X' / 'how many ...': rank the countable constraint by count."""
+        """'companies that hire the most from X' / 'how many ...': rank the countable constraint by count.
+
+        Company queries only: in person queries "most" is too often an adverb ("most senior engineers at
+        Google") for a keyword rule to tell apart; the LLM parser handles counted person queries."""
         counted = next((c for c in ctx.constraints if (spec := CATALOG.get(c.field)) and spec.countable), None)
         m = COUNT_CUES.search(ctx.text)
         if counted is None or m is None:

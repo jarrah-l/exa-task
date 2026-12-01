@@ -25,7 +25,7 @@ from peoplesearch.core.plan import Constraint, Op, Temporal
 from peoplesearch.core.results import Evidence
 from peoplesearch.infra.neo4j_client import Neo4jClient
 
-from .catalog import COMPANY, EDU, JOB, PERSON, CATALOG
+from .catalog import COMPANY, EDU, JOB, PERSON, STAFF, CATALOG
 from .ingest.records import Corpus
 from .normalize import fold, norm_company
 
@@ -104,19 +104,24 @@ def _staff(c: Constraint, v: dict, P: _Params) -> str:
     return f"EXISTS {{ MATCH {pattern} WHERE {where} }}"
 
 
-# How a counted staff constraint reads as evidence: "{n} {label} {values}".
-COUNT_LABELS = {
-    "staff_past_employer": "current employees previously at",
-    "staff_school": "current employees who studied at",
-    "founder_school": "current founders who studied at",
-}
-# Example people named in count evidence.
+# What a count counts in each scope: the distinct related node at the far end of the scope's pattern.
+COUNT_UNITS = {JOB: "employers", EDU: "schools", STAFF: "current employees"}
+# Example names given in count evidence.
 COUNT_EXAMPLES = 3
 
 
 def _counted(constraints: Sequence[Constraint]) -> Constraint | None:
-    """The constraint whose matching people a company query counts and ranks by, if any."""
-    return next((c for c in constraints if c.aggregate and c.field in COUNT_LABELS and not c.negate), None)
+    """The constraint to count related records for and rank by, if any (validation allows one)."""
+    return next((c for c in constraints if c.aggregate and c.required and not c.negate and _scope_of(c)), None)
+
+
+def _count_evidence(c: Constraint, n: int, examples: list[str]) -> Evidence:
+    """E.g. "5 current employees matching staff past employer: Meta (e.g. A, B, C)"."""
+    values = ", ".join(map(str, c.value)) if isinstance(c.value, list) else str(c.value)
+    names = ", ".join(x for x in examples if x)
+    return Evidence(kind="graph", field=c.field,
+                    text=f"{n} {COUNT_UNITS[_scope_of(c)]} matching {c.field.replace('_', ' ')}: {values}"
+                         + (f" (e.g. {names})" if names else ""))
 
 
 # field -> condition builder. ``v`` maps role names (p, w, c, e, s) to Cypher variables in scope.
@@ -242,6 +247,7 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
     # Anchor the query on the most selective group (one naming specific entities), so Neo4j starts
     # from an index seek on those companies/schools instead of scanning every person.
     groups.sort(key=lambda g: not any(c.resolved for c in g.constraints))
+    counted = _counted(constraints)
     lines: list[str] = []
     carried: list[str] = []
     for i, g in enumerate(groups):
@@ -250,21 +256,29 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
         pattern = _SCOPE_PATTERN[g.scope][0].format(**v).replace("(p)", "(p:Person)" if i == 0 else "(p)")
         lines.append(f"MATCH {pattern}" + (f" WHERE {' AND '.join(conds)}" if conds else ""))
         ev = _SCOPE_EVIDENCE[g.scope].format(**v)
-        lines.append(f"WITH p{''.join(', ' + x for x in carried)}, collect(DISTINCT {ev})[..2] AS g{i}")
+        # The counted group also counts its distinct far-end nodes (employers, schools) per person.
+        far = v.get("c") or v.get("s")
+        count = (f", count(DISTINCT {far}) AS n, collect(DISTINCT {far}.name)[..{COUNT_EXAMPLES}] AS examples"
+                 if counted in g.constraints else "")
+        lines.append(f"WITH p{''.join(', ' + x for x in carried)}, collect(DISTINCT {ev})[..2] AS g{i}{count}")
         if i == 0 and person_conds:
             lines.append("WHERE " + " AND ".join(person_conds))
         carried.append(f"g{i}")
+        if count:
+            carried += ["n", "examples"]
     if not groups:
         lines.append("MATCH (p:Person)" + (f" WHERE {' AND '.join(person_conds)}" if person_conds else ""))
-    lines.append(f"WITH p, [{', '.join(carried)}] AS groups, {' + '.join(soft) or '0'} AS soft")
-    lines.append(f"RETURN p.id AS id, p.prior AS prior, p.location AS location, groups, soft "
-                 f"ORDER BY soft DESC, prior DESC LIMIT {P(limit)}")
+    group_vars = [x for x in carried if x.startswith("g")]
+    count_vars = "" if counted is None else ", n, examples"
+    lines.append(f"WITH p, [{', '.join(group_vars)}] AS groups{count_vars}, {' + '.join(soft) or '0'} AS soft")
+    lines.append(f"RETURN p.id AS id, p.prior AS prior, p.location AS location, groups{count_vars}, soft "
+                 f"ORDER BY {'n DESC, ' if counted is not None else ''}soft DESC, prior DESC LIMIT {P(limit)}")
     return "\n".join(lines), P.values, groups
 
 
 def compile_company_query(constraints: Sequence[Constraint], limit: int) -> tuple[str, dict]:
-    """Companies matching ``constraints``. A counted staff constraint (``aggregate``) becomes a match on
-    its people, aggregated per company, so results are ordered by how many people satisfy it."""
+    """Companies matching ``constraints``. A counted constraint (``aggregate``) becomes a match on the
+    company's people, aggregated per company, so results are ordered by how many people satisfy it."""
     P = _Params()
     v = {"c": "c"}
     counted = _counted(constraints)
@@ -318,6 +332,7 @@ class PeopleGraph:
             return self._find_companies(constraints, limit)
         cypher, params, groups = compile_person_query(constraints, limit)
         trace.record("graph.cypher", cypher=cypher, params=_brief(params))
+        counted = _counted(constraints)
         hits = []
         for row in self.db.read(cypher, **params):
             ev = []
@@ -328,7 +343,10 @@ class PeopleGraph:
                                        text=f"{m['title'] or '?'} @ {m['org']} ({_fmt_span(m)})"))
             if any(c.field == "location" and c.required for c in constraints):
                 ev.append(Evidence(kind="graph", field="location", text=f"Based in {row['location']}"))
-            hits.append(GraphHit(row["id"], ev, row["soft"], row["prior"] or 0.0))
+            count = row.get("n")
+            if counted is not None:
+                ev.insert(0, _count_evidence(counted, count, row["examples"]))
+            hits.append(GraphHit(row["id"], ev, row["soft"], row["prior"] or 0.0, count=count))
         return hits
 
     def _find_companies(self, constraints: Sequence[Constraint], limit: int) -> list[GraphHit]:
@@ -350,10 +368,7 @@ class PeopleGraph:
                   for k, v in facts.items() if k in used and v is not None]
             count = row.get("n")
             if counted is not None:
-                names = ", ".join(x for x in row["examples"] if x)
-                ev.insert(0, Evidence(kind="graph", field=counted.field,
-                                      text=f"{count} {COUNT_LABELS[counted.field]} {' or '.join(counted.value)}"
-                                           + (f" (e.g. {names})" if names else "")))
+                ev.insert(0, _count_evidence(counted, count, row["examples"]))
             hits.append(GraphHit(row["id"], ev, row["soft"], row["prior"] or 0.0, count=count))
         return hits
 
