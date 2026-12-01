@@ -18,6 +18,9 @@ class ExecutionPlan:
     expansions: list[Constraint] = field(default_factory=list)
     graph: list[Constraint] = field(default_factory=list)
     text_query: str | None = None
+    # When the text query carries a role/job with a temporal ("current sales leader"), restrict text
+    # matching to chunks from that time, so a past job can't satisfy a current-role intent.
+    text_temporal: str | None = None
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -34,7 +37,7 @@ class ExecutionPlan:
 
 def _as_text(value) -> str:
     if isinstance(value, (list, tuple)):
-        return " ".join(str(v) for v in value)
+        return ", ".join(str(v) for v in value)
     if isinstance(value, dict):
         return " ".join(str(v) for v in value.values() if v)
     return str(value)
@@ -43,6 +46,7 @@ def _as_text(value) -> str:
 def route(plan: QueryPlan, catalog: FieldCatalog) -> ExecutionPlan:
     ex = ExecutionPlan(target=plan.target)
     text_parts: list[str] = [plan.text_query] if plan.text_query else []
+    text_temporals: set[str] = set()
 
     for c in plan.constraints:
         spec = catalog.get(c.field)
@@ -57,9 +61,14 @@ def route(plan: QueryPlan, catalog: FieldCatalog) -> ExecutionPlan:
             ex.expansions.append(c)
         elif not c.negate:  # negated free text has no sensible semantic meaning; drop it
             text_parts.append(_as_text(c.value))
+            if spec.temporal:
+                text_temporals.add(c.temporal.value)
 
     text = " ".join(p for p in text_parts if p and p.strip()).strip()
     ex.text_query = text or None
+    # Only one unambiguous, specific temporal can scope the text search.
+    if ex.text_query and len(text_temporals) == 1 and "any" not in text_temporals:
+        ex.text_temporal = text_temporals.pop()
     if not (ex.graph or ex.expansions or ex.text_query):
         # Nothing structured and nothing left over: fall back to searching the raw query.
         ex.text_query = plan.query

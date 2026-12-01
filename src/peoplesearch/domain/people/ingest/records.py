@@ -190,6 +190,7 @@ def load_corpus(data_dir: Path) -> Corpus:
                     "chunk_id": f"{pid}:pos:{len(corpus.positions)}",
                     "entity_id": pid,
                     "kind": "position",
+                    "is_current": is_current,
                     "text": f"{title} at {company['name']}{industry}, {span}. {(e.get('description') or '')[:1200]}".strip(),
                 })
 
@@ -230,6 +231,7 @@ def load_corpus(data_dir: Path) -> Corpus:
             "chunk_id": f"{pid}:profile",
             "entity_id": pid,
             "kind": "profile",
+            "is_current": True,  # a profile describes the person as they are now
             "text": f"{p.get('full_name')}. {p.get('headline') or ''}.{current_line} {(p.get('summary') or '')[:1500]}".strip(),
         })
 

@@ -77,12 +77,13 @@ class Executor:
         if ex.text_query:
             with timer("text"):
                 restrict = [g.id for g in graph_hits] if graph_hits is not None and graph_filters else None
+                wheres = [w for w in (entity.text_where, entity.temporal_where.get(ex.text_temporal or "")) if w]
                 text_hits = self.domain.text.search(
                     entity.collection,
                     ex.text_query,
                     limit=k * TEXT_OVERFETCH,
                     restrict_ids=restrict,
-                    where=entity.text_where,
+                    where=" AND ".join(f"({w})" for w in wheres) or None,
                 )
 
         with timer("rank"):

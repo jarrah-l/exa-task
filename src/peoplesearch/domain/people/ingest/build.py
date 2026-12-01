@@ -23,10 +23,12 @@ from .records import load_corpus
 
 log = logging.getLogger(__name__)
 MANIFEST = "manifest.json"
+# Bump when what ingest writes changes (not just its inputs), so --if-needed rebuilds.
+INGEST_VERSION = "2"  # 2: person chunks carry is_current
 
 
 def input_fingerprint(data_dir: Path, embedder_id: str) -> str:
-    h = hashlib.sha256(embedder_id.encode())
+    h = hashlib.sha256(f"{INGEST_VERSION}:{embedder_id}".encode())
     for f in sorted(list(data_dir.glob("*.jsonl")) + list(data_dir.glob("*.zip"))):
         st = f.stat()
         h.update(f"{f.name}:{st.st_size}:{int(st.st_mtime)}".encode())

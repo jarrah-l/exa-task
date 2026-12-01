@@ -98,6 +98,29 @@ def test_validate_plan_drops_invalid_llm_output():
     assert "made_up" not in f and plan.notes
 
 
+def test_validate_plan_snaps_closed_vocabulary():
+    from peoplesearch.domain.people.vocab import SENIORITY_TERMS
+    domain = _domain()
+    domain.value_aliases = {"seniority": SENIORITY_TERMS}
+    raw = {"target": "person", "constraints": [
+        {"field": "seniority", "op": "in", "value": ["director", "VP", "Chief", "bogus"], "required": False},
+        {"field": "function", "op": "in", "value": ["nonsense"]},
+    ]}
+    f = fields(validate_plan(raw, "q", domain, None, "llm"))
+    assert f["seniority"].value == ["Director", "President/Vice President", "Vice President", "C-Level"]
+    assert "function" not in f
+
+
+def test_role_routes_to_text_scoped_to_its_temporal():
+    plan = QueryPlan(query="q", constraints=[
+        Constraint(field="employer", op=Op.IN, value=["Salesforce"], temporal=Temporal.CURRENT),
+        Constraint(field="title", op=Op.MATCH, value=["sales leader"], temporal=Temporal.CURRENT),
+    ])
+    ex = route(plan, CATALOG)
+    assert ex.route == "graph→text" and ex.text_query == "sales leader" and ex.text_temporal == "current"
+    assert [c.field for c in ex.graph] == ["employer"]
+
+
 def test_routing_labels():
     plan = QueryPlan(query="q", constraints=[
         Constraint(field="employer", op=Op.IN, value=["Spotify"]),
@@ -117,9 +140,9 @@ def test_fusion_graph_filters_text_reorders():
 
 def test_cypher_same_job_and_former():
     cs = [Constraint(field="employer", op=Op.IN, value=["OpenAI"], resolved=["2"], temporal=Temporal.FORMER),
-          Constraint(field="title", op=Op.MATCH, value=["engineer"], temporal=Temporal.ANY)]
+          Constraint(field="seniority", op=Op.IN, value=["Director"], temporal=Temporal.ANY)]
     cypher, params, groups = compile_person_query(cs, 10)
-    assert len(groups) == 1  # title joins the employer's job rather than any job
+    assert len(groups) == 1  # seniority joins the employer's job rather than any job
     assert "NOT EXISTS" in cypher and ["2"] in params.values()
 
 

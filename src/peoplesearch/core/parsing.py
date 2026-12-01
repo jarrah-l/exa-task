@@ -71,6 +71,16 @@ def _coerce_value(op: Op, value: Any) -> Any:
     return value
 
 
+def _snap(values: list[str], allowed: tuple[str, ...], aliases: dict[str, tuple[str, ...]]) -> list[str]:
+    """Map parser output onto a closed vocabulary: exact (case-insensitive) values, then aliases."""
+    by_lower = {a.lower(): a for a in allowed}
+    out: list[str] = []
+    for v in values:
+        key = v.strip().lower()
+        out.extend([by_lower[key]] if key in by_lower else [a for a in aliases.get(key, ()) if a in allowed])
+    return list(dict.fromkeys(out))
+
+
 def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str | None, parser: str) -> QueryPlan:
     """Build a ``QueryPlan`` from untrusted JSON, keeping only what the catalog allows."""
     catalog: FieldCatalog = domain.catalog
@@ -89,6 +99,10 @@ def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str |
                 op = spec.ops[0]
             temporal = Temporal(c.get("temporal") or "any") if spec.temporal else Temporal.ANY
             value = _coerce_value(op, c.get("value"))
+            if spec.allowed_values and isinstance(value, list):
+                value = _snap(value, spec.allowed_values, domain.value_aliases.get(spec.name, {}))
+                if not value:
+                    plan.notes.append(f"no allowed {spec.name} value in {c.get('value')!r}; ignored")
             if value in ([], None, {}):
                 continue
             plan.constraints.append(
