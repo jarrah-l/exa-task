@@ -6,6 +6,7 @@ from pathlib import Path
 
 from peoplesearch.core.domain import Domain
 from peoplesearch.core.interfaces import TextStore
+from peoplesearch.core.vocab import VocabIndex
 from peoplesearch.infra.neo4j_client import Neo4jClient
 
 from . import coverage
@@ -35,4 +36,6 @@ def build_domain(neo4j: Neo4jClient, text: TextStore, index_dir: Path) -> Domain
         llm_examples=EXAMPLES,
         scoped_text_filter=scoped_text_filter,
         field_coverage=coverage.load(index_dir),
+        vocabs={name: VocabIndex.for_index_dir(index_dir, name) for name in sorted(
+            {f.vocab for f in CATALOG if f.vocab})},
     )
