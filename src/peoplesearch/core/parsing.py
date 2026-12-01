@@ -47,7 +47,7 @@ Rules:
 - target is what the user wants listed: a role or person noun ("investors", "founders") means people, even when a company type follows; companies only when companies themselves are asked for.
 - Never invent constraints, and never emit a closed value the query does not clearly state ("devs" or "experienced" are not a seniority or function). A word naming a level of roles ("executives", "leaders") is the set of closed values it covers, not a title; a title names the kind of job only.
 - Prefer a field over text_query when one fits; text_query holds only what no field captures, phrased for semantic search (null if nothing is left).
-- temporal: current | past | former (used to, and no longer does) | any. "at X" is current; "former X", "used to", "left X" is former. Temporal belongs to the words that state it: in "designers who used to work at X" only the employer is former and the role is any; a role is former only when the query says so ("former CTOs").
+- temporal: current | past | former (used to, and no longer does) | any. "at X" is current; "former X", "used to", "left X" is former. A role is current unless the query says otherwise; "at X" puts role and employer in the same current job. "used to work at X" / "ex-X" make only the employer former; a role is former only when the query says so ("former CTOs").
 - aggregate: "count" on a countable field ranks results by how many of their related records satisfy it, most first (still requiring at least one). Use it only when the user asks for the most / how many / a ranking by number; otherwise omit it.
 - limit: the number of results the user asks for ("top 5"); otherwise null."""
 
@@ -199,6 +199,12 @@ def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str |
             if value in ([], None, {}):
                 continue
             negate, required = bool(c.get("negate", False)), bool(c.get("required", True))
+            if spec.kind is FieldKind.CLOSED and not negate:
+                # Closed values are the data's own classification of records (a department, a level),
+                # and the mapping from the user's words to them is lossy: technical founders are filed
+                # under General Management, engineering managers under Manager. As filters they emptied
+                # or skewed result sets in the ablation, so they only rank.
+                required = False
             aggregate = _aggregate(c.get("aggregate"), spec, negate, plan)
             plan.constraints.append(
                 Constraint(

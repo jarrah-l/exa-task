@@ -30,7 +30,7 @@ Local dev (API outside Docker, usually faster on a Mac): `make install && make d
 | `k` | number of results (default 25) |
 | `type` | `person` or `company`; inferred from the query if omitted |
 | `backends` | comma-separated subset of `vector,lexical,graph` to use (default: all, or `PS_BACKENDS`) |
-| `verify` | `true`/`false`: rerank the top candidates with the verifier (default `PS_VERIFY_ENABLED`, off) |
+| `verify` | `true`/`false`: rerank the top candidates with the verifier (default `PS_VERIFY_ENABLED`, on) |
 | `debug` | `true` adds a `trace` of every intermediate step (see below); off by default |
 
 With the graph off, its filters become text hints (numeric ranges and negations are dropped);
@@ -88,7 +88,7 @@ data says which values exist; how a concept is matched depends only on the field
    - Graph constraints produce the candidate set, and the text query ranks within it.
    - Entities are joined on the shared id. Reciprocal-rank fusion (`core/ranking.py`) combines graph
      order, text order and soft-constraint matches.
-6. **Verify** (`core/verify.py`, optional, `PS_VERIFY_ENABLED` or `?verify=true`). A cross-encoder
+6. **Verify** (`core/verify.py`, on by default; `PS_VERIFY_ENABLED` or `?verify=false` turns it off). A cross-encoder
    reranker on OpenRouter scores each of the top 50 candidates' evidence card against the original
    query. Its score is blended with the fused score. It runs inside a total request budget
    (`PS_TOTAL_DEADLINE_MS`, 900 ms), and if it runs out of time the fused order stands.

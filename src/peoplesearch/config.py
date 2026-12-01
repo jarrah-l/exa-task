@@ -45,7 +45,9 @@ class Settings(BaseSettings):
     llm_deadline_ms: int = 650
 
     # --- verification: a cross-encoder rescoring the fused top candidates against the query ---
-    verify_enabled: bool = False  # requests can override with ?verify=
+    # On by default: in the ablation (122 industry/role queries) it lifted P@10 from 0.42 to 0.53 (main: 0.47) at a p95 of
+    # ~530 ms. Requests can override with ?verify=.
+    verify_enabled: bool = True
     verify_model: str = "mongodb/rerank-3-lite"
     verify_depth: int = 50  # fused candidates rescored
     verify_weight: float = 0.5  # share of the blended score taken from the verifier

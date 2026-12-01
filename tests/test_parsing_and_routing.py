@@ -268,3 +268,13 @@ def test_company_field_on_a_person_is_read_as_the_field_with_the_same_vocabulary
     assert any("read it as 'employer_industry'" in n for n in plan.notes)
     assert any("unsupported field 'headcount'" in n for n in plan.notes)
 
+
+
+def test_closed_values_rank_but_never_filter():
+    raw = {"target": "person", "constraints": [
+        {"field": "function", "op": "in", "value": ["Engineering and Technical"], "required": True},
+        {"field": "seniority", "op": "in", "value": ["Director"], "required": True, "negate": True},
+        {"field": "school", "op": "in", "value": ["Stanford University"], "required": True}]}
+    plan = validate_plan(raw, "technical founders from stanford", _prompt_domain(), None, "llm")
+    required = {c.field: c.required for c in plan.constraints}
+    assert required == {"function": False, "seniority": True, "school": True}  # a negation still excludes
