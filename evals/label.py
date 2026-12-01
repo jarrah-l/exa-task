@@ -71,8 +71,8 @@ Request (looking for {entity}s): {query}
      {{"kind": "mentions", "name": "..."}}   a specific named company or school the {entity} must have
                                             (e.g. "Lowe's", "US Naval Academy"); give its shortest
                                             distinctive name. Not for a sector or type of company.
-     {{"kind": "employees", "min": N, "max": M}}   companies only: an employee-count range
-     {{"kind": "founded_after", "year": Y}}         companies only: founded after year Y
+     {{"kind": "employees", "min": N, "max": M}}   company searches only: an employee-count range
+     {{"kind": "founded_after", "year": Y}}         company searches only: founded after year Y
    Otherwise use {{"kind": "all"}}. When unsure, use "all": a wrong narrowing loses true answers.
 3. Decide whether any {entity} in THIS dataset could satisfy all criteria, given the facts above.
    Answer false only when a criterion is impossible here, e.g. a location outside San Francisco or
@@ -182,6 +182,9 @@ class Labeller:
         spec = q.get("pool") or (self.criteria_cache.get(q["query_id"]) or {}).get("narrow") or {"kind": "all"}
         records = self.records[q["entity_type"]]
         kind = spec.get("kind", "all")
+        if q["entity_type"] == "person" and kind in ("employees", "founded_after"):
+            # Triage sometimes proposes a company-only narrowing for a person query; ignore it.
+            kind = "all"
         if kind == "all":
             return list(records)
         if kind == "mentions":
@@ -198,9 +201,10 @@ class Labeller:
         if kind == "school":
             return [i for i, p in records.items() if spec["value"] in p.schools]
         if kind == "employees":
-            return [i for i, c in records.items() if c.employees_count is not None and spec["min"] <= c.employees_count <= spec["max"]]
+            lo, hi = spec.get("min") or 0, spec.get("max") or 10**9  # a missing bound means unbounded
+            return [i for i, c in records.items() if c.employees_count is not None and lo <= c.employees_count <= hi]
         if kind == "founded_after":
-            return [i for i, c in records.items() if (c.founded_year or 0) > spec["year"]]
+            return [i for i, c in records.items() if (c.founded_year or 0) > (spec.get("year") or 0)]
         raise ValueError(f"unknown pool kind {kind!r} in {q['query_id']}")
 
     # ---- stage 3: screen ----
