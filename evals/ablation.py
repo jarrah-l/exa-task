@@ -96,13 +96,13 @@ def cache_key(query: dict) -> tuple[str, str]:
 
 
 def run_variant(combo, rerank: str | None, depth: int | None, queries, endpoint: str, k: int, send_type: bool,
-                runs_dir: Path, fresh: bool) -> list[dict]:
-    name = variant_name(combo, rerank, depth)
+                runs_dir: Path, fresh: bool, name: str, server_params: dict) -> list[dict]:
     path = run_file(runs_dir, name)
     cached = {} if fresh else {cache_key(line): line for line in load_jsonl(path) if not line.get("error")}
     params = {"backends": ",".join(combo)}
     if depth is not None:  # only sent for a rerank comparison, so plain ablations keep the server default
         params.update(rerank=rerank or "none", rerank_depth=depth)
+    params.update(server_params)
     searcher = HttpSearcher(endpoint, send_type=send_type, extra_params=params)
     aliases = load_aliases()
     lines, misses = [], 0
@@ -314,6 +314,9 @@ def main():
     parser.add_argument("--rerank", nargs="+", help="rerank models to compare, 'none' for the fused order "
                         "(default: don't send rerank parameters at all)")
     parser.add_argument("--rerank-depth", type=int, default=50, help="candidates the reranker sees (with --rerank)")
+    parser.add_argument("--rerank-weight", type=float, help="share of the score from the reranker (server default if unset)")
+    parser.add_argument("--deadline-ms", type=int, help="request budget sent to the service; set it high to measure "
+                        "rerank quality without timeouts (the rerank time is still recorded)")
     parser.add_argument("--name", default="ablation", help="output files are runs/<name>.summary.json and .md")
     args = parser.parse_args()
 
@@ -327,18 +330,22 @@ def main():
     reranks = [None if m == "none" else m for m in args.rerank] if args.rerank else [None]
     depth = args.rerank_depth if args.rerank else None
     variants = [(combo, rerank) for combo in combos for rerank in reranks]
+    server_params = {key: value for key, value in (("rerank_weight", args.rerank_weight),
+                                                    ("deadline_ms", args.deadline_ms)) if value is not None}
 
     summary, per_combo = {}, {}
     started = time.perf_counter()
     for combo, rerank in variants:
         name = variant_name(combo, rerank, depth)
+        if rerank and args.rerank_weight is not None:
+            name += f" w{args.rerank_weight:g}"
         if args.rescore:
             saved = {cache_key(line): line for line in load_jsonl(run_file(runs_dir, name))}
             run_lines = [{**saved[cache_key(q)], "query_id": q["query_id"]} for q, _ in queries if cache_key(q) in saved]
         else:
             print(f"running {name} over {len(queries)} queries...", flush=True)
             run_lines = run_variant(combo, rerank, depth, queries, args.endpoint, max_k, args.send_type, runs_dir,
-                                    args.fresh)
+                                    args.fresh, name, server_params)
         summary[name] = summarise(queries, run_lines, args.k, judgments)
         per_combo[name] = score_rows(queries, run_lines, args.k, judgments)
         overall = summary[name]["all queries"]

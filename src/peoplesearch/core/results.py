@@ -25,6 +25,19 @@ class Result(BaseModel):
     score_breakdown: dict[str, float] = Field(default_factory=dict)
 
 
+class RerankInfo(BaseModel):
+    """What the verifier (reranker) did for this search, for evals and the debug UI."""
+
+    model: str
+    depth: int
+    weight: float
+    docs: int = 0  # candidates rescored
+    cached_docs: int = 0  # of those, answered from the score cache
+    ms: float = 0.0  # time spent in the verifier, cards included
+    cost_usd: float | None = None
+    fallback: str | None = None  # why the fused order was kept (timeout, error, ...), if it was
+
+
 class SearchResponse(BaseModel):
     query: str
     route: str
@@ -33,5 +46,6 @@ class SearchResponse(BaseModel):
     results: list[Result]
     notes: list[str] = Field(default_factory=list)
     timings_ms: dict[str, float] = Field(default_factory=dict)
+    rerank: RerankInfo | None = None  # null when the verifier did not run
     # Intermediate steps, in order, when requested with debug=true (see core.trace); null otherwise.
     trace: list[dict[str, Any]] | None = None

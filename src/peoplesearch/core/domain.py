@@ -48,6 +48,12 @@ class Domain:
     # Share of each entity type with a value for a field, keyed (entity, field) and measured on the
     # data. Lets the core explain results that strict filters on sparse fields leave out.
     field_coverage: dict[tuple[str, str], float] = field(default_factory=dict)
+    # Plain-text card per entity id for the verifier (reranker) to read, given the target type.
+    # Defaults to the graph store's own cards.
+    cards: Callable[[str, Sequence[str]], dict[str, str]] | None = None
+
+    def render_cards(self, target: str, ids: Sequence[str]) -> dict[str, str]:
+        return (self.cards or self.graph.cards)(target, ids)
 
     def entity(self, name: str | None) -> EntitySpec:
         return self.entities.get(name or self.default_target) or self.entities[self.default_target]

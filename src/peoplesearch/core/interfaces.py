@@ -40,6 +40,9 @@ class GraphStore(Protocol):
     def describe(self, target: str, ids: Sequence[str]) -> dict[str, dict[str, Any]]:
         """Display fields for the given entities."""
 
+    def cards(self, target: str, ids: Sequence[str]) -> dict[str, str]:
+        """A short plain-text summary of each entity's facts, for a verifier to read (one round trip)."""
+
 
 class TextStore(Protocol):
     def search(
@@ -63,6 +66,22 @@ class TextStore(Protocol):
 
     def fetch(self, collection: str, ids: Sequence[str]) -> list[TextHit]:
         """The stored chunks of the given entities (unscored)."""
+
+
+@dataclass
+class Scored:
+    """A scorer's answer: one score per document, in input order, plus what the call cost."""
+
+    scores: list[float]
+    cost_usd: float | None = None  # as reported by the provider; None if unknown
+    cached: int = 0  # how many scores came from a cache rather than the provider
+
+
+class Scorer(Protocol):
+    """Scores how well each document answers a query (e.g. a cross-encoder reranker)."""
+
+    async def score(self, query: str, documents: list[str]) -> Scored | list[float]:
+        """One score per document, in input order; higher is better. Raises on failure."""
 
 
 class Embedder(Protocol):

@@ -266,6 +266,49 @@ def _money(x: float) -> str:
     return f"${x / 1e9:.1f}B" if x >= 1e9 else f"${x / 1e6:.0f}M" if x >= 1e6 else f"${x:,.0f}"
 
 
+# Longest evidence card handed to the verifier, in characters.
+CARD_CHARS = 600
+PAST_JOBS_SHOWN = 3
+COMPANY_TAGS_SHOWN = 8
+
+
+def _job_line(job: dict) -> str:
+    when = f"{job.get('from') or '?'}-{'now' if job.get('current') else (job.get('to') or '?')}"
+    industry = f" ({job['industry']})" if job.get("industry") else ""
+    return f"{'Current' if job.get('current') else 'Past'}: {job.get('title') or '?'} at {job.get('company') or '?'}" \
+           f"{industry} ({when})"
+
+
+def person_card(row: dict) -> str:
+    """Plain-text facts about a person: headline, experience, current jobs, recent past jobs, schools."""
+    p = row["person"]
+    jobs = [j for j in row["jobs"] if j.get("title") or j.get("company")]
+    current = [j for j in jobs if j.get("current")]
+    past = sorted((j for j in jobs if not j.get("current")),
+                  key=lambda j: (j.get("to") or 0, j.get("from") or 0), reverse=True)[:PAST_JOBS_SHOWN]
+    lines = [p.get("name") or "", p.get("headline") or ""]
+    if p.get("total_months"):
+        lines.append(f"{p['total_months'] / 12:.0f} years of experience")
+    lines += [_job_line(j) for j in current + past]
+    schools = [f"{s['school']} ({s['degree']})" if s.get("degree") else s["school"]
+               for s in row["schools"] if s.get("school")]
+    if schools:
+        lines.append("Education: " + "; ".join(schools[:3]))
+    return "\n".join(line for line in lines if line)[:CARD_CHARS]
+
+
+def company_card(c: dict) -> str:
+    """Plain-text facts about a company: industry, tags, size and age."""
+    facts = [c.get("name") or "", c.get("industry") or ""]
+    if c.get("categories"):
+        facts.append("Tags: " + ", ".join(c["categories"][:COMPANY_TAGS_SHOWN]))
+    if c.get("employees") or c.get("size_range"):
+        facts.append(f"Headcount: {c.get('employees') or c['size_range']}")
+    if c.get("founded_year"):
+        facts.append(f"Founded {c['founded_year']}")
+    return "\n".join(f for f in facts if f)[:CARD_CHARS]
+
+
 # --------------------------------------------------------------------------- store
 
 class PeopleGraph:
@@ -325,6 +368,29 @@ class PeopleGraph:
                 "MATCH (p:Person) WHERE p.id IN $ids RETURN p.id AS id, "
                 "p{.name, .headline, .title, .company, .location, .linkedin_url, .duplicate_ids} AS card", ids=list(ids))
         return {r["id"]: r["card"] for r in rows}
+
+    def cards(self, target: str, ids: Sequence[str]) -> dict[str, str]:
+        """One evidence card per id (see ``person_card``/``company_card``), fetched in a single query.
+
+        Company descriptions are not stored in the graph, so company cards carry structured facts only.
+        """
+        if not ids:
+            return {}
+        if target == COMPANY:
+            rows = self.db.read(
+                "MATCH (c:Company) WHERE c.key IN $ids "
+                "RETURN c.key AS id, c{.name, .industry, .categories, .employees, .size_range, .founded_year} AS card",
+                ids=list(ids))
+            return {r["id"]: company_card(r["card"]) for r in rows}
+        rows = self.db.read(
+            "MATCH (p:Person) WHERE p.id IN $ids "
+            "OPTIONAL MATCH (p)-[w:WORKED_AT]->(c:Company) "
+            "WITH p, collect({title: w.title, company: c.name, industry: c.industry, from: w.from_year, "
+            "to: w.to_year, current: w.is_current}) AS jobs "
+            "OPTIONAL MATCH (p)-[e:STUDIED_AT]->(s:School) "
+            "RETURN p.id AS id, p{.name, .headline, .total_months} AS person, jobs, "
+            "collect({school: s.name, degree: e.degree}) AS schools", ids=list(ids))
+        return {r["id"]: person_card(r) for r in rows}
 
     # ---- write ----
 

@@ -17,7 +17,9 @@ from peoplesearch.domain.people import build_domain
 from peoplesearch.infra.disk_cache import DiskCache
 from peoplesearch.infra.embedders import make_embedder
 from peoplesearch.infra.lance_store import LanceTextStore
+from peoplesearch.core.verify import VerifyOptions
 from peoplesearch.infra.neo4j_client import Neo4jClient
+from peoplesearch.infra.reranker import CachedScorer, OpenRouterReranker
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +49,27 @@ def make_llm_parser(settings: Settings, domain) -> LLMParser | None:
                      disk_cache=DiskCache(settings.api_cache_path, "llm_plans"))
 
 
+def make_scorer_factory(settings: Settings):
+    """Rerank model name -> cached OpenRouter scorer, built on first use, so any request can pick a model."""
+    key = settings.resolved_llm_key()
+    if not key:
+        log.warning("no API key found: reranking unavailable")
+        return None
+    import httpx
+
+    client = httpx.AsyncClient(timeout=5.0)  # shared, so every model reuses warm connections
+    cache = DiskCache(settings.api_cache_path, "rerank_scores")
+    scorers: dict[str, CachedScorer] = {}
+
+    def scorer_for(model: str) -> CachedScorer:
+        if model not in scorers:
+            scorers[model] = CachedScorer(OpenRouterReranker(model, key, settings.llm_base_url, client=client),
+                                          model, cache)
+        return scorers[model]
+
+    return scorer_for
+
+
 def build_pipeline(settings: Settings) -> SearchPipeline:
     neo4j, text = make_stores(settings)
     domain = build_domain(neo4j, text, settings.index_dir)
@@ -58,4 +81,8 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
     parser = SpeculativeParser(domain.rule_parser, make_llm_parser(settings, domain), settings.llm_deadline_ms,
                                on_fast_plan=warm_text_query)
     executor = Executor(domain, max_graph_candidates=settings.max_graph_candidates)
-    return SearchPipeline(domain, parser, executor, Backends.parse(settings.backends))
+    verify = VerifyOptions(settings.verify_enabled, settings.verify_model, settings.verify_depth,
+                           settings.verify_weight)
+    return SearchPipeline(domain, parser, executor, Backends.parse(settings.backends),
+                          scorer_for=make_scorer_factory(settings), verify=verify,
+                          total_deadline_ms=settings.total_deadline_ms)
