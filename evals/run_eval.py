@@ -138,10 +138,9 @@ def main():
             results, latency_ms, error = timed_search(searcher, q["query"], max_k, q["entity_type"])
             errors += error is not None
             latencies.append(latency_ms)
-            relevant = set(q.get("relevant_ids") or []) | {i for i, rel in judgments.get(q["query_id"], {}).items() if rel}
-
+            # Results of the wrong entity type stay in the ranking (they take up a slot) but can never be relevant.
             def key(r):
-                return r.key_for(q["entity_type"], relevant)
+                return r.id if r.type == q["entity_type"] else f"{r.type}:{r.id}"
             ranked = [key(r) for r in results if not (args.drop_partial and r.partial)]
             partial = {key(r) for r in results if r.partial}
             run_file.write(json.dumps({"query_id": q["query_id"], "query": q["query"], "entity_type": q["entity_type"],

@@ -30,6 +30,7 @@ class TextHit:
     text: str
     score: float
     meta: dict[str, Any] = field(default_factory=dict)
+    vector: np.ndarray | None = None  # the stored embedding, when the store returns it (fetch does)
 
 
 class GraphStore(Protocol):
@@ -48,9 +49,17 @@ class TextStore(Protocol):
         limit: int,
         restrict_ids: Sequence[str] | None = None,
         where: str | None = None,
+        vector: np.ndarray | None = None,
         mode: str = "hybrid",
     ) -> list[TextHit]:
-        """Search one collection, best first. ``mode``: ``hybrid`` (dense + lexical), ``vector`` or ``lexical``."""
+        """Search one collection, best first. ``mode``: ``hybrid`` (dense + lexical), ``vector`` or ``lexical``.
+
+        ``vector`` replaces the embedding of ``text`` for the dense half, e.g. a stored document's own
+        vector for "more like this", which saves an embedding call.
+        """
+
+    def prefetch(self, texts: Sequence[str]) -> None:
+        """Start embedding upcoming query texts in the background, so later searches don't wait."""
 
     def fetch(self, collection: str, ids: Sequence[str]) -> list[TextHit]:
         """The stored chunks of the given entities (unscored)."""

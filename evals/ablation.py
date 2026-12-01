@@ -51,20 +51,28 @@ def percentile(values: list[float], pct: int) -> float | None:
     return quantiles(values, n=100, method="inclusive")[pct - 1]
 
 
-def relevant_ids(query: dict, judgments: dict) -> set[str]:
-    if query.get("complete"):
-        return set(query["relevant_ids"])
-    return {rid for rid, rel in judgments.get(query["query_id"], {}).items() if rel}
+def load_aliases() -> dict[str, str]:
+    """Duplicate person id -> canonical id, if the eval sets ship that map (see generate_synthetic.py)."""
+    path = HERE / "sets" / "person_aliases.json"
+    return json.loads(path.read_text()) if path.exists() else {}
 
 
-def run_combo(combo, queries, endpoint: str, k: int, send_type: bool, runs_dir: Path, judgments) -> list[dict]:
+def graded_id(result, entity_type: str, aliases: dict[str, str]) -> str:
+    """Same conventions as run_eval: wrong-type results keep their slot but can never be relevant,
+    and duplicate person ids count as their canonical profile."""
+    if result.type != entity_type:
+        return f"{result.type}:{result.id}"
+    return aliases.get(result.id, result.id) if result.type == "person" else result.id
+
+
+def run_combo(combo, queries, endpoint: str, k: int, send_type: bool, runs_dir: Path) -> list[dict]:
     searcher = HttpSearcher(endpoint, send_type=send_type, extra_params={"backends": ",".join(combo)})
     timed_search(searcher, "warm up", k, "person")  # first request pays for lazy loading; don't time it
+    aliases = load_aliases()
     lines = []
     for q, _ in queries:
         results, latency_ms, error = timed_search(searcher, q["query"], k, q["entity_type"])
-        relevant = relevant_ids(q, judgments)
-        ranked = [r.key_for(q["entity_type"], relevant) for r in results]
+        ranked = [graded_id(r, q["entity_type"], aliases) for r in results]
         lines.append({"query_id": q["query_id"], "query": q["query"], "entity_type": q["entity_type"],
                       "ranked": ranked, "partial": [], "latency_ms": round(latency_ms, 1), "error": error})
     with open(runs_dir / f"ablation-{combo_name(combo)}.jsonl", "w") as f:
@@ -167,7 +175,7 @@ def main():
             run_lines = load_jsonl(runs_dir / f"ablation-{name}.jsonl")
         else:
             print(f"running {name} over {len(queries)} queries...", flush=True)
-            run_lines = run_combo(combo, queries, args.endpoint, max_k, args.send_type, runs_dir, judgments)
+            run_lines = run_combo(combo, queries, args.endpoint, max_k, args.send_type, runs_dir)
         summary[name] = summarise(queries, run_lines, args.k, judgments)
         overall = summary[name]["all queries"]
         print(f"  {name:22s} p50 {overall['p50_ms']:.0f} ms  p95 {overall['p95_ms']:.0f} ms  "
