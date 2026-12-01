@@ -306,3 +306,12 @@ def test_fallback_plan_takes_the_target_nearest_the_query_when_the_llm_is_late()
     plan = asyncio.run(parser.parse("consulting firms with 50-500 staff"))
     assert plan.target == "company" and any("missed" in n for n in plan.notes)
     assert asyncio.run(parser.parse("consulting firms with 50-500 staff", "person")).target == "person"
+
+
+def test_speculative_pool_is_used_within_graph_candidates_only_when_it_covers_enough():
+    from peoplesearch.core.executor import Executor
+
+    pool = [TextHit("a", "a1", "", 1.0, {}), TextHit("b", "b1", "", 0.9, {}), TextHit("c", "c1", "", 0.8, {})]
+    assert Executor._from_pool(pool, None, 2) is pool
+    assert [h.entity_id for h in Executor._from_pool(pool, ["a", "c", "z"], 2)] == ["a", "c"]
+    assert Executor._from_pool(pool, ["a", "z"], 2) is None  # too few left: search the candidates instead

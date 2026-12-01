@@ -91,7 +91,7 @@ data says which values exist; how a concept is matched depends only on the field
 6. **Verify** (`core/verify.py`, on by default; `PS_VERIFY_ENABLED` or `?verify=false` turns it off). A cross-encoder
    reranker on OpenRouter scores each of the top 50 candidates' evidence card against the original
    query. Its score is blended with the fused score. It runs inside a total request budget
-   (`PS_TOTAL_DEADLINE_MS`, 900 ms), and if it runs out of time the fused order stands.
+   (`PS_TOTAL_DEADLINE_MS`, 1000 ms), and if it runs out of time the fused order stands.
 
 Each result carries graph facts and text snippets as evidence, ready for a later answer-synthesis step.
 

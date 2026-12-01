@@ -6,6 +6,7 @@ answer-synthesis (RAG) stage needs: it can consume a response and cite the evide
 
 from __future__ import annotations
 
+import asyncio
 import time
 from contextlib import nullcontext
 from functools import partial
@@ -31,8 +32,9 @@ SPARSE_FIELD = 0.9
 class SearchPipeline:
     def __init__(self, domain: Domain, parser: QueryParser, executor: Executor, backends: Backends = Backends(),
                  tags: TagResolver | None = None, verifier: Verifier | None = None,
-                 verify_default: bool = False, total_deadline_ms: float = 900, hints_default: bool = False,
-                 synonyms: Synonyms | None = None, soft_tags: bool = False, vector_from_query: bool = False):
+                 verify_default: bool = False, total_deadline_ms: float = 1000, hints_default: bool = False,
+                 synonyms: Synonyms | None = None, soft_tags: bool = False, vector_from_query: bool = False,
+                 speculative: bool = False):
         self.domain = domain
         self.parser = parser
         self.executor = executor
@@ -48,6 +50,9 @@ class SearchPipeline:
         # Latency switch: the vector half of text search embeds the raw query, which is prefetched while
         # the LLM parses, instead of the plan's text query, which can only be embedded after it.
         self.vector_from_query = vector_from_query
+        # Latency switch: text search on the raw query (per possible target) starts with the request and
+        # runs while the LLM parses; retrieval uses it unless the plan scopes text search further.
+        self.speculative = speculative
         self.synonyms = synonyms or Synonyms()  # equivalent names supplied as data (renames, nicknames)
 
     async def search(
@@ -66,6 +71,13 @@ class SearchPipeline:
     async def _search(self, query: str, k: int, target: str | None, backends: Backends,
                       verify: bool | None, hints: bool | None) -> SearchResponse:
         t0 = time.perf_counter()
+        use_verifier = self.verify_default if verify is None else verify
+        depth = max(k, self.verifier.depth if use_verifier and self.verifier else 0)
+        speculation = None
+        if self.speculative and backends.text_mode is not None:
+            targets = [target] if target else list(self.domain.entities)
+            speculation = asyncio.ensure_future(
+                run_in_threadpool(self.executor.speculate, query, targets, depth, backends.text_mode))
         use_hints = self.hints_default if hints is None else hints
         note = self.tags.hints(query, target) if use_hints and self.tags else None
         plan = await (self.parser.parse(query, target, hints=note) if note else self.parser.parse(query, target))
@@ -91,7 +103,6 @@ class SearchPipeline:
             ex.vector_text = query
         ex.notes.extend(self._coverage_notes(plan))
         trace.record("route", route=ex.route, execution_plan=ex.to_dict())
-        use_verifier = self.verify_default if verify is None else verify
         notes: list[str] = []
         if use_verifier and self.verifier is None:
             notes.append("verifier skipped: not configured")
@@ -100,7 +111,14 @@ class SearchPipeline:
         # Store clients are synchronous; keep them off the event loop.
         if plan.limit:  # "top 5 ...": the query's own count wins over a larger default k
             k = min(k, plan.limit)
-        retrieval = await run_in_threadpool(self.executor.retrieve, ex, k, depth)
+        pool = None
+        if speculation is not None:
+            try:
+                pool = (await speculation).get(ex.target)
+            except Exception as e:  # noqa: BLE001 - speculation is an optimisation; search without it
+                notes.append(f"speculative text search failed: {type(e).__name__}")
+        retrieve = partial(self.executor.retrieve, pool=pool) if pool is not None else self.executor.retrieve
+        retrieval = await run_in_threadpool(retrieve, ex, k, depth)
         t_verify = 0.0
         if use_verifier and retrieval.fused and needs_verification(ex, self.domain.catalog):
             remaining_ms = self.total_deadline_ms - (time.perf_counter() - t0) * 1000

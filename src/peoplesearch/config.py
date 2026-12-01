@@ -49,10 +49,11 @@ class Settings(BaseSettings):
     # ~530 ms. Requests can override with ?verify=.
     verify_enabled: bool = True
     verify_model: str = "mongodb/rerank-3-lite"
-    verify_depth: int = 50  # fused candidates rescored
+    verify_depth: int = 30  # fused candidates rescored; 30 beat 50 cold (held-out P@10 0.499 vs 0.482)
     verify_weight: float = 0.5  # share of the blended score taken from the verifier
     # Whole-request latency budget; the verifier gets what parsing and retrieval left over.
-    total_deadline_ms: int = 900
+    # 1000 so the verifier fits on most cold queries (target: uncached p90 under 1 s with reranking).
+    total_deadline_ms: int = 1000
 
     # --- search -----------------------------------------------------------
     default_k: int = 25
@@ -67,6 +68,8 @@ class Settings(BaseSettings):
     soft_tags: bool = False
     # Latency: embed the raw query (started while the LLM parses) for vector search, not the plan's text.
     vector_from_query: bool = False
+    # Latency: run text search on the raw query while the LLM parses, and reuse it when the plan allows.
+    speculative_text: bool = False
     # Show the LLM parser the vocabulary values that contain words of the query, so it can answer with
     # real values (resolved from stored vectors, no embedding call). Requests can override with ?hints=.
     vocab_hints: bool = False

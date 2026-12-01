@@ -258,6 +258,8 @@ class LLMParser:
                 extra_body=self.extra_body,
             )
             content = resp.choices[0].message.content or "{}"
+            # OpenRouter says which host served the call; it is the main source of parse-latency variance.
+            trace.record("parse.provider", provider=getattr(resp, "provider", None), model=getattr(resp, "model", None))
         raw = json.loads(content)
         if cached is None and self._disk is not None:
             self._disk.put(disk_key, content.encode("utf-8"))  # only after it parsed as JSON
