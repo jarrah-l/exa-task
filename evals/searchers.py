@@ -32,14 +32,16 @@ class Result:
 class HttpSearcher:
     name = "http"
 
-    def __init__(self, endpoint: str, send_type: bool = False, timeout: float = 10.0):
+    def __init__(self, endpoint: str, send_type: bool = False, timeout: float = 10.0,
+                 extra_params: dict | None = None):
         self.endpoint = endpoint
+        self.extra_params = extra_params or {}  # e.g. {"backends": "vector,graph"} for ablations
         # Off by default so the eval also tests whether the pipeline infers person vs company itself.
         self.send_type = send_type
         self.timeout = timeout
 
     def search(self, query: str, k: int, entity_type: str | None = None) -> list[Result]:
-        params = {"q": query, "k": k}
+        params = {"q": query, "k": k, **self.extra_params}
         if self.send_type and entity_type:
             params["type"] = entity_type
         url = f"{self.endpoint}?{urllib.parse.urlencode(params)}"

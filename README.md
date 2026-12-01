@@ -29,6 +29,11 @@ Local dev (API outside Docker, usually faster on a Mac): `make install && make d
 | `q` | the query |
 | `k` | number of results (default 25) |
 | `type` | `person` or `company`; inferred from the query if omitted |
+| `backends` | comma-separated subset of `vector,lexical,graph` to use (default: all, or `PS_BACKENDS`) |
+
+With the graph off, its filters become text hints (numeric ranges and negations are dropped);
+with vector and lexical both off, only graph constraints run. `notes` says what was degraded.
+`./scripts/ablation.sh` runs the evals for every combination (see `evals/README.md`).
 
 The response contains `results` (each with `id`, `type`, `score`, `display`, `evidence`,
 `score_breakdown`) plus the parsed `plan`, the `route` taken, `notes`, and `timings_ms`.
@@ -77,4 +82,4 @@ Environment variables (prefix `PS_`, see `config.py`): `PS_EMBEDDER` (`openai` d
 `text-embedding-3-small` through OpenRouter with the same key as the LLM parser; `fastembed` for a
 local CPU model, then set `PS_EMBED_MODEL=BAAI/bge-small-en-v1.5`; `wordllama` offline),
 `PS_EMBED_BASE_URL` / `PS_EMBED_API_KEY_FILE` (for example to use api.openai.com with an OpenAI key), `PS_LLM_MODEL`, `PS_LLM_PROVIDERS` (OpenRouter provider order,
-default `Cerebras,Groq`), `PS_LLM_DEADLINE_MS`, `PS_NEO4J_URI`, ...
+default `Cerebras,Groq`), `PS_LLM_DEADLINE_MS`, `PS_BACKENDS` (default `all`), `PS_NEO4J_URI`, ...
