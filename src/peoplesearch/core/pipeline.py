@@ -51,6 +51,8 @@ class SearchPipeline:
         ex.notes.extend(self._coverage_notes(plan))
         trace.record("route", route=ex.route, execution_plan=ex.to_dict())
         # Store clients are synchronous; keep them off the event loop.
+        if plan.limit:  # "top 5 ...": the query's own count wins over a larger default k
+            k = min(k, plan.limit)
         out = await run_in_threadpool(self.executor.run, ex, k)
         timings = {
             "parse": round((t_parse - t0) * 1000, 1),

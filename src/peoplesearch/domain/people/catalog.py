@@ -27,7 +27,8 @@ FUNCTIONS = (
 )
 
 # Scopes group constraints that must hold on the same related record (see core.catalog.FieldSpec).
-JOB, EDU = "job", "education"
+# STAFF is the company side: a condition on one of the company's current people.
+JOB, EDU, STAFF = "job", "education", "staff"
 
 CATALOG = FieldCatalog.of(
     # ---- person: employment (all fields in scope JOB must match the same position) ----
@@ -67,11 +68,11 @@ CATALOG = FieldCatalog.of(
     # Companies described through their people ("companies that hired ex-Uber engineers").
     FieldSpec("staff_past_employer", Backend.GRAPH,
               "a current employee previously worked at one of these companies", (Op.IN,), (COMPANY,),
-              example='["Uber"]'),
+              scope=STAFF, example='["Uber"]'),
     FieldSpec("staff_school", Backend.GRAPH, "a current employee attended one of these schools", (Op.IN,),
-              (COMPANY,), example='["Stanford University"]'),
+              (COMPANY,), scope=STAFF, example='["Stanford University"]'),
     FieldSpec("founder_school", Backend.GRAPH, "a current founder attended one of these schools", (Op.IN,),
-              (COMPANY,), example='["Stanford University"]'),
+              (COMPANY,), scope=STAFF, example='["Stanford University"]'),
     # ---- either: resolved by searching company descriptions, then joined in the graph ----
     FieldSpec("similar_company", Backend.EXPAND,
               "companies similar to an example company (give its name and a one-line description)",

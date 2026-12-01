@@ -30,6 +30,13 @@ class Temporal(str, Enum):
     ANY = "any"
 
 
+class Aggregate(str, Enum):
+    """Rank by an aggregate over the related records that satisfy a constraint, instead of only
+    requiring that one exists. Only fields whose catalog entry is ``countable`` accept one."""
+
+    COUNT = "count"  # number of distinct related records (e.g. people) satisfying it, most first
+
+
 class Constraint(BaseModel):
     field: str
     op: Op
@@ -38,6 +45,9 @@ class Constraint(BaseModel):
     negate: bool = False
     # Hard constraints filter; soft ones only contribute to ranking.
     required: bool = True
+    # "companies that hire the most from Meta": still a filter (at least one), but results are ranked
+    # by how many distinct related records satisfy it. At most one constraint per plan carries one.
+    aggregate: Aggregate | None = None
     # Entity ids the value resolved to (filled by the domain resolver). None = not resolvable/needed.
     resolved: list[str] | None = None
     # The span of the original query this came from, kept for explanations.
@@ -46,7 +56,8 @@ class Constraint(BaseModel):
     def describe(self) -> str:
         neg = "NOT " if self.negate else ""
         when = "" if self.temporal == Temporal.ANY else f" ({self.temporal.value})"
-        return f"{neg}{self.field} {self.op.value} {self.value}{when}"
+        agg = f" [rank by {self.aggregate.value}]" if self.aggregate else ""
+        return f"{neg}{self.field} {self.op.value} {self.value}{when}{agg}"
 
 
 class QueryPlan(BaseModel):
@@ -55,6 +66,8 @@ class QueryPlan(BaseModel):
     constraints: list[Constraint] = Field(default_factory=list)
     # Residual intent that only semantic/lexical search can serve ("works on search ranking").
     text_query: str | None = None
+    # A result count the query itself asks for ("top 5 companies ..."); caps the request's k.
+    limit: int | None = None
     parser: str = "unknown"  # which parser produced this plan
     notes: list[str] = Field(default_factory=list)
 

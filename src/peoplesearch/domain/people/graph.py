@@ -25,7 +25,7 @@ from peoplesearch.core.plan import Constraint, Op, Temporal
 from peoplesearch.core.results import Evidence
 from peoplesearch.infra.neo4j_client import Neo4jClient
 
-from .catalog import COMPANY, EDU, JOB, PERSON, CATALOG
+from .catalog import COMPANY, EDU, JOB, PERSON, STAFF, CATALOG
 from .ingest.records import Corpus
 from .normalize import fold, norm_company
 
@@ -79,20 +79,49 @@ def _school(c: Constraint, v: dict, P: _Params) -> str:
     return f"{v['s']}.key IN {P(c.resolved)}" if c.resolved else f"{v['s']}.key IN {P(_terms(c.value))}"
 
 
-def _staff(c: Constraint, v: dict, P: _Params) -> str:
-    """Company conditions that hold through one of its current employees."""
+def _staff_match(c: Constraint, v: dict, P: _Params, person: str = "") -> tuple[str, str]:
+    """Pattern and condition linking company ``v['c']`` to a current employee who satisfies ``c``.
+
+    ``person`` names the employee node, for queries that count or list them.
+    """
     c_ = v["c"]
     if c.field == "staff_past_employer":
         # Previously at the other company, and not merely a second current role there.
         other = _employer(c, {"c": "o_"}, P)
-        return (f"EXISTS {{ MATCH ({c_})<-[w_:WORKED_AT]-(:Person)-[x_:WORKED_AT]->(o_:Company) "
-                f"WHERE w_.is_current AND NOT x_.is_current AND o_ <> {c_} AND {other} }}")
+        return (f"({c_})<-[w_:WORKED_AT]-({person}:Person)-[x_:WORKED_AT]->(o_:Company)",
+                f"w_.is_current AND NOT x_.is_current AND o_ <> {c_} AND {other}")
     school = _school(c, {"s": "s_"}, P)
     founder = ""
     if c.field == "founder_school":
         founder = f" AND (w_.seniority = 'Founder' OR {_word_match('w_.title_norm', ['founder', 'co founder', 'cofounder'], P)})"
-    return (f"EXISTS {{ MATCH ({c_})<-[w_:WORKED_AT]-(:Person)-[:STUDIED_AT]->(s_:School) "
-            f"WHERE w_.is_current{founder} AND {school} }}")
+    return (f"({c_})<-[w_:WORKED_AT]-({person}:Person)-[:STUDIED_AT]->(s_:School)",
+            f"w_.is_current{founder} AND {school}")
+
+
+def _staff(c: Constraint, v: dict, P: _Params) -> str:
+    """Company conditions that hold through one of its current employees."""
+    pattern, where = _staff_match(c, v, P)
+    return f"EXISTS {{ MATCH {pattern} WHERE {where} }}"
+
+
+# What a count counts in each scope: the distinct related node at the far end of the scope's pattern.
+COUNT_UNITS = {JOB: "employers", EDU: "schools", STAFF: "current employees"}
+# Example names given in count evidence.
+COUNT_EXAMPLES = 3
+
+
+def _counted(constraints: Sequence[Constraint]) -> Constraint | None:
+    """The constraint to count related records for and rank by, if any (validation allows one)."""
+    return next((c for c in constraints if c.aggregate and c.required and not c.negate and _scope_of(c)), None)
+
+
+def _count_evidence(c: Constraint, n: int, examples: list[str]) -> Evidence:
+    """E.g. "5 current employees matching staff past employer: Meta (e.g. A, B, C)"."""
+    values = ", ".join(map(str, c.value)) if isinstance(c.value, list) else str(c.value)
+    names = ", ".join(x for x in examples if x)
+    return Evidence(kind="graph", field=c.field,
+                    text=f"{n} {COUNT_UNITS[_scope_of(c)]} matching {c.field.replace('_', ' ')}: {values}"
+                         + (f" (e.g. {names})" if names else ""))
 
 
 # field -> condition builder. ``v`` maps role names (p, w, c, e, s) to Cypher variables in scope.
@@ -218,6 +247,7 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
     # Anchor the query on the most selective group (one naming specific entities), so Neo4j starts
     # from an index seek on those companies/schools instead of scanning every person.
     groups.sort(key=lambda g: not any(c.resolved for c in g.constraints))
+    counted = _counted(constraints)
     lines: list[str] = []
     carried: list[str] = []
     for i, g in enumerate(groups):
@@ -226,35 +256,57 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
         pattern = _SCOPE_PATTERN[g.scope][0].format(**v).replace("(p)", "(p:Person)" if i == 0 else "(p)")
         lines.append(f"MATCH {pattern}" + (f" WHERE {' AND '.join(conds)}" if conds else ""))
         ev = _SCOPE_EVIDENCE[g.scope].format(**v)
-        lines.append(f"WITH p{''.join(', ' + x for x in carried)}, collect(DISTINCT {ev})[..2] AS g{i}")
+        # The counted group also counts its distinct far-end nodes (employers, schools) per person.
+        # Counted by name, so one company split across several nodes (two "Amazon" records) counts once.
+        far = v.get("c") or v.get("s")
+        count = (f", count(DISTINCT {far}.name) AS n, collect(DISTINCT {far}.name)[..{COUNT_EXAMPLES}] AS examples"
+                 if counted in g.constraints else "")
+        lines.append(f"WITH p{''.join(', ' + x for x in carried)}, collect(DISTINCT {ev})[..2] AS g{i}{count}")
         if i == 0 and person_conds:
             lines.append("WHERE " + " AND ".join(person_conds))
         carried.append(f"g{i}")
+        if count:
+            carried += ["n", "examples"]
     if not groups:
         lines.append("MATCH (p:Person)" + (f" WHERE {' AND '.join(person_conds)}" if person_conds else ""))
-    lines.append(f"WITH p, [{', '.join(carried)}] AS groups, {' + '.join(soft) or '0'} AS soft")
-    lines.append(f"RETURN p.id AS id, p.prior AS prior, p.location AS location, groups, soft "
-                 f"ORDER BY soft DESC, prior DESC LIMIT {P(limit)}")
+    group_vars = [x for x in carried if x.startswith("g")]
+    count_vars = "" if counted is None else ", n, examples"
+    lines.append(f"WITH p, [{', '.join(group_vars)}] AS groups{count_vars}, {' + '.join(soft) or '0'} AS soft")
+    lines.append(f"RETURN p.id AS id, p.prior AS prior, p.location AS location, groups{count_vars}, soft "
+                 f"ORDER BY {'n DESC, ' if counted is not None else ''}soft DESC, prior DESC LIMIT {P(limit)}")
     return "\n".join(lines), P.values, groups
 
 
 def compile_company_query(constraints: Sequence[Constraint], limit: int) -> tuple[str, dict]:
+    """Companies matching ``constraints``. A counted constraint (``aggregate``) becomes a match on the
+    company's people, aggregated per company, so results are ordered by how many people satisfy it."""
     P = _Params()
     v = {"c": "c"}
-    conds = ["c.in_corpus"]
+    counted = _counted(constraints)
+    match, conds, carried = "(c:Company)", ["c.in_corpus"], ""
+    if counted is not None:
+        match, where = _staff_match(counted, v, P, person="m_")
+        match = match.replace("(c)", "(c:Company)", 1)
+        conds.append(where)
     soft = []
     for c in constraints:
+        if c is counted:
+            continue
         cond = CONDITIONS[c.field](c, v, P)
         if not c.required:
             soft.append(f"CASE WHEN {cond} THEN 1 ELSE 0 END")
         else:
             conds.append(f"NOT ({cond})" if c.negate else cond)
-    cypher = (f"MATCH (c:Company) WHERE {' AND '.join(conds)}\n"
-              f"WITH c, {' + '.join(soft) or '0'} AS soft\n"
-              "RETURN c.key AS id, c.prior AS prior, soft, c{.industry, .employees, .founded_year, "
-              ".total_funding, .revenue} AS facts\n"
-              f"ORDER BY soft DESC, prior DESC LIMIT {P(limit)}")
-    return cypher, P.values
+    lines = [f"MATCH {match} WHERE {' AND '.join(conds)}"]
+    if counted is not None:
+        lines.append(f"WITH c, count(DISTINCT m_) AS n, collect(DISTINCT m_.name)[..{COUNT_EXAMPLES}] AS examples")
+        carried = ", n, examples"
+    lines.append(f"WITH c{carried}, {' + '.join(soft) or '0'} AS soft")
+    order = "n DESC, " if counted is not None else ""
+    lines.append(f"RETURN c.key AS id, c.prior AS prior, soft{carried}, c{{.industry, .employees, .founded_year, "
+                 ".total_funding, .revenue} AS facts")
+    lines.append(f"ORDER BY {order}soft DESC, prior DESC LIMIT {P(limit)}")
+    return "\n".join(lines), P.values
 
 
 def _fmt_span(g: dict) -> str:
@@ -281,6 +333,7 @@ class PeopleGraph:
             return self._find_companies(constraints, limit)
         cypher, params, groups = compile_person_query(constraints, limit)
         trace.record("graph.cypher", cypher=cypher, params=_brief(params))
+        counted = _counted(constraints)
         hits = []
         for row in self.db.read(cypher, **params):
             ev = []
@@ -291,13 +344,17 @@ class PeopleGraph:
                                        text=f"{m['title'] or '?'} @ {m['org']} ({_fmt_span(m)})"))
             if any(c.field == "location" and c.required for c in constraints):
                 ev.append(Evidence(kind="graph", field="location", text=f"Based in {row['location']}"))
-            hits.append(GraphHit(row["id"], ev, row["soft"], row["prior"] or 0.0))
+            count = row.get("n")
+            if counted is not None:
+                ev.insert(0, _count_evidence(counted, count, row["examples"]))
+            hits.append(GraphHit(row["id"], ev, row["soft"], row["prior"] or 0.0, count=count))
         return hits
 
     def _find_companies(self, constraints: Sequence[Constraint], limit: int) -> list[GraphHit]:
         cypher, params = compile_company_query(constraints, limit)
         trace.record("graph.cypher", cypher=cypher, params=_brief(params))
         used = {c.field for c in constraints}
+        counted = _counted(constraints)
         hits = []
         for row in self.db.read(cypher, **params):
             f = row["facts"]
@@ -310,7 +367,10 @@ class PeopleGraph:
             }
             ev = [Evidence(kind="graph", field=k, text=f"{k.replace('_', ' ')}: {v}")
                   for k, v in facts.items() if k in used and v is not None]
-            hits.append(GraphHit(row["id"], ev, row["soft"], row["prior"] or 0.0))
+            count = row.get("n")
+            if counted is not None:
+                ev.insert(0, _count_evidence(counted, count, row["examples"]))
+            hits.append(GraphHit(row["id"], ev, row["soft"], row["prior"] or 0.0, count=count))
         return hits
 
     def describe(self, target: str, ids: Sequence[str]) -> dict[str, dict[str, Any]]:

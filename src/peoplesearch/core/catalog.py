@@ -47,6 +47,12 @@ class FieldSpec:
     expansion: Expansion | None = None
     example: str | None = None
 
+    @property
+    def countable(self) -> bool:
+        """A field on related records (any scope) can be counted: "how many of the entity's related
+        records satisfy it" is always defined, so Aggregate.COUNT needs no per-field opt-in."""
+        return self.scope is not None
+
 
 @dataclass
 class FieldCatalog:
