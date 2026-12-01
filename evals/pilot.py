@@ -93,8 +93,8 @@ def main():
         for q in qs:
             if picked >= args.per_group:
                 break
-            if q["source"] == "synthetic":
-                criteria = q["criteria"]
+            if q["source"] == "synthetic" or (q.get("solvable") and q.get("criteria")):
+                criteria = q["criteria"]  # curated criteria: no triage needed
             else:
                 t = labeller.triage(q)
                 triaged += 1
@@ -219,13 +219,19 @@ def main():
     synthetic_pools = [len(labeller.pool(q)) for q in synthetic]
     sets.append(("synthetic", len(synthetic), len(synthetic), sum(synthetic_pools) / max(len(synthetic_pools), 1), 0))
     for name in ("sample people", "sample companies"):
-        # Estimate from the sample queries triaged during this pilot: share answerable, pool after narrowing.
-        seen = [q for q in groups[name] if q["query_id"] in labeller.criteria_cache]
+        qs = groups[name]
+        curated = [q for q in qs if q.get("solvable") and q.get("criteria")]
+        if curated:
+            # Solvable set: every query is answerable and has criteria, so no triage and no narrowing.
+            pools = [len(labeller.pool(q)) for q in curated]
+            sets.append((name, len(qs), len(curated), sum(pools) / len(pools), len(qs) - len(curated)))
+            continue
+        # Original samples: estimate from those triaged here (share answerable, pool after narrowing).
+        seen = [q for q in qs if q["query_id"] in labeller.criteria_cache]
         answerable = [q for q in seen if labeller.criteria_cache[q["query_id"]].get("answerable")]
         share = len(answerable) / max(len(seen), 1)
-        pools = [len(labeller.pool(q)) for q in answerable] or [len(labeller.records[groups[name][0]["entity_type"]])]
-        n = len(groups[name])
-        sets.append((name, n, round(n * share), sum(pools) / len(pools), n))
+        pools = [len(labeller.pool(q)) for q in answerable] or [len(labeller.records[qs[0]["entity_type"]])]
+        sets.append((name, len(qs), round(len(qs) * share), sum(pools) / len(pools), len(qs)))
     print(f"\nprojection per set (judge ${judge_cost_each * 1000:.2f} per 1k calls, triage ${triage_cost_each:.4f} per query; "
           f"samples estimated from the {triaged} triaged here):")
     print(f"  {'set':18s} {'queries':>8s} {'labelled':>9s} {'mean pool':>10s} {'pairs':>10s}")

@@ -176,14 +176,22 @@ def _person_card(r: dict, companies: dict, max_positions: int = 8, max_summary_c
     for e in _sorted_positions(r)[:max_positions]:
         when = f"{e.get('date_from') or '?'} to {e.get('date_to') or 'present'}"
         status = "CURRENT" if _is_current(e) else "past"
-        company_bits = ", ".join(
-            str(x) for x in [e.get("company_industry"), e.get("company_size_range"), e.get("company_hq_city")] if x
-        )
+        company_bits = ", ".join(str(x) for x in [
+            e.get("company_industry"), e.get("company_type"), e.get("company_size_range"),
+            ", ".join(str(x) for x in [e.get("company_hq_city"), e.get("company_hq_state"), e.get("company_hq_country")] if x),
+        ] if x)
+        role_bits = ", ".join(str(x) for x in [e.get("department"), e.get("management_level")] if x)
         where = f"; in {e['location']}" if e.get("location") else ""
-        lines.append(f"  - [{status}] {e.get('position_title')} at {e.get('company_name')} ({company_bits}); {when}{where}")
-        employer = companies.get(str(e.get("company_id"))) if _is_current(e) else None
-        if employer and employer.blurb:
-            lines.append(f"      about {employer.name}: {employer.blurb}")
+        lines.append(f"  - [{status}] {e.get('position_title')} at {e.get('company_name')} ({company_bits}); {when}{where}"
+                     + (f"; function/level: {role_bits}" if role_bits else ""))
+        if _is_current(e):
+            # What the current employer does: its description if it's in the company corpus, else its keywords.
+            employer = companies.get(str(e.get("company_id")))
+            keywords = [k for k in (e.get("company_categories_and_keywords") or []) if isinstance(k, str)]
+            if employer and employer.blurb:
+                lines.append(f"      about {employer.name}: {employer.blurb}")
+            elif keywords:
+                lines.append(f"      {e.get('company_name')} keywords: {', '.join(keywords[:8])}")
     if r.get("education"):
         lines.append("Education:")
         for ed in r["education"]:
@@ -195,6 +203,12 @@ def _person_card(r: dict, companies: dict, max_positions: int = 8, max_summary_c
     if r.get("certifications"):
         names = [c.get("title") or c.get("name") for c in r["certifications"][:5] if isinstance(c, dict)]
         lines.append("Certifications: " + "; ".join(n for n in names if n))
+    skills = [s for s in (r.get("inferred_skills") or []) if isinstance(s, str)]
+    if skills:
+        lines.append("Skills: " + ", ".join(skills[:15]))
+    projects = [p.get("name") for p in (r.get("projects") or [])[:5] if isinstance(p, dict) and p.get("name")]
+    if projects:
+        lines.append("Projects: " + "; ".join(projects))
     return "\n".join(lines)
 
 
@@ -227,6 +241,16 @@ def annual_revenue_usd(r: dict) -> float | None:
     return None
 
 
+def _rounds(funding: list) -> str:
+    parts = []
+    for f in funding[-6:]:
+        if isinstance(f, dict):
+            amount = f.get("amount_raised")
+            parts.append(" ".join(str(x) for x in [f.get("type"), f.get("date") or f.get("announced_date"),
+                                                   f"${amount:,.0f}" if isinstance(amount, (int, float)) else None] if x))
+    return "; ".join(parts) or "none listed"
+
+
 def _company_card(r: dict, c: Company, max_description_chars: int = 800) -> str:
     revenue = annual_revenue_usd(r)
     funding = r.get("funding_rounds") or []
@@ -240,7 +264,7 @@ def _company_card(r: dict, c: Company, max_description_chars: int = 800) -> str:
         f"HQ: {r.get('hq_full_address') or r.get('hq_city') or ''}",
         f"Size: {c.size_range}; employees: {c.employees_count}; founded: {c.founded_year}",
         f"Annual revenue (USD): {revenue if revenue is not None else 'unknown'}",
-        f"Funding rounds: {len(funding)}; B2B: {r.get('is_b2b')}",
+        f"Funding rounds: {len(funding)} ({_rounds(funding)}); B2B: {r.get('is_b2b')}",
         f"Keywords: {', '.join(keywords[:25])}",
         f"Competitors: {', '.join(x for x in competitors if x)}",
         f"Description: {(r.get('description') or '')[:max_description_chars]}",
