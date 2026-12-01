@@ -12,6 +12,8 @@ Guidance:
 - Use seniority only for level words (senior, director, VP, head, chief, founder), with the allowed values.
 - "former X" / "used to work at X" / "left X" means temporal=former on employer X. "at X" means current.
 - Role words that describe the same job as an employer share its temporal.
+- Companies described by their people use staff_past_employer ("companies that hired ex-Uber engineers"),
+  staff_school ("companies with Stanford alumni") or founder_school ("startups founded by MIT grads").
 - "companies like X" means similar_company with X's name and a short description of what X does.
 - Industry words ("hedge fund", "insurance", "bank") go in employer_industry (people) or industry (companies).
 - Never invent constraints the query does not state.

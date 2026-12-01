@@ -141,6 +141,17 @@ def test_speculative_parser_falls_back_on_deadline():
     assert plan.parser == "fast" and plan.notes
 
 
+def test_company_described_by_its_staff(parser):
+    plan = parser.parse_sync("companies with ex-google people on staff")
+    assert plan.target == "company"
+    assert fields(plan)["staff_past_employer"].resolved == ["1"]
+
+
+def test_company_founded_by_alumni(parser):
+    plan = parser.parse_sync("startups founded by stanford graduates")
+    assert plan.target == "company"
+    assert fields(plan)["founder_school"].resolved == ["stanford university"]
+
 def test_llm_plan_values_are_mapped_onto_closed_vocabularies():
     from types import SimpleNamespace
 

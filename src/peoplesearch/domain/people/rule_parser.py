@@ -21,7 +21,7 @@ from .gazetteer import Gazetteer
 from .normalize import fold
 from .vocab import (
     COMPANY_TARGET_WORDS, EDUCATION_CUES, EMPLOYER_CUES, EMPLOYER_TRAILERS, EVER_CUES, EXEC_TITLES,
-    FORMER_CUES, FUNCTION_HEADS, FUNCTION_TERMS, PEOPLE_NOUNS, PLACE_ALIASES, ROLE_TERMS, SENIORITY_TERMS,
+    FORMER_CUES, FOUNDER_CUES, FUNCTION_HEADS, FUNCTION_TERMS, PEOPLE_NOUNS, PLACE_ALIASES, ROLE_TERMS, SENIORITY_TERMS,
 )
 
 MAX_NAME_TOKENS = 5
@@ -86,7 +86,7 @@ class RuleParser:
 
         self._similar(ctx, target)
         self._ranges(ctx, target)
-        self._schools(ctx)
+        self._schools(ctx, target)
         self._employers(ctx, target)
         self._places(ctx, target)
         if target == PERSON:
@@ -183,7 +183,7 @@ class RuleParser:
                 i += 1
         return out
 
-    def _schools(self, ctx: _Ctx) -> None:
+    def _schools(self, ctx: _Ctx, target: str) -> None:
         if not any(t in EDUCATION_CUES for t in ctx.tokens):
             return
         chain: list[tuple[int, int, list[str]]] = []
@@ -191,17 +191,23 @@ class RuleParser:
             if ctx.prev(m[0]) and ctx.prev(m[0])[0] in PLACE_CUES - {"in"}:
                 continue  # "based in X" is a place even if a school shares the name
             if chain and not all(t in LIST_JOINERS for t in ctx.tokens[chain[-1][1]:m[0]]):
-                self._add_schools(ctx, chain)
+                self._add_schools(ctx, chain, target)
                 chain = []
             chain.append(m)
         if chain:
-            self._add_schools(ctx, chain)
+            self._add_schools(ctx, chain, target)
 
-    def _add_schools(self, ctx: _Ctx, chain: list[tuple[int, int, list[str]]]) -> None:
+    def _add_schools(self, ctx: _Ctx, chain: list[tuple[int, int, list[str]]], target: str) -> None:
         for i, j, _ in chain:
             ctx.take(i, j)
+        # For company search a school describes the company's people ("startups founded by Purdue grads").
+        if target == COMPANY:
+            founded = any(cue in f" {ctx.text} " for cue in FOUNDER_CUES)
+            fld = "founder_school" if founded else "staff_school"
+        else:
+            fld = "school"
         ctx.constraints.append(Constraint(
-            field="school", op=Op.IN,
+            field=fld, op=Op.IN,
             value=[self.gaz.display.get(keys[0], " ".join(ctx.tokens[i:j])) for i, j, keys in chain],
             resolved=[k for _, _, keys in chain for k in keys],
             raw=" ".join(ctx.tokens[chain[0][0]:chain[-1][1]])))
@@ -227,7 +233,10 @@ class RuleParser:
             if target == COMPANY:
                 for i, j, keys in chain:
                     ctx.take(i, j)
-                ctx.constraints.append(Constraint(field="company", op=Op.IN,
+                # "companies with ex-Uber people" describes the company's staff, not the company itself.
+                window = " " + " ".join(ctx.tokens[max(0, first[0] - 3):first[0]]) + " "
+                about_staff = any(c in window for c in FORMER_CUES) or bool(set(after) & EMPLOYER_TRAILERS)
+                ctx.constraints.append(Constraint(field="staff_past_employer" if about_staff else "company", op=Op.IN,
                                                   value=[" ".join(ctx.tokens[i:j]) for i, j, _ in chain],
                                                   resolved=[k for _, _, ks in chain for k in ks]))
                 continue
