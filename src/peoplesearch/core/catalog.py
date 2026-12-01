@@ -45,6 +45,9 @@ class FieldSpec:
     # vocabulary. Values that are neither allowed nor aliased are dropped.
     value_aliases: dict[str, tuple[str, ...]] = field(default_factory=dict)
     expansion: Expansion | None = None
+    # What an Aggregate.COUNT on this field counts, e.g. "current employees previously at these
+    # companies". None means the field cannot be counted, only required.
+    countable: str | None = None
     example: str | None = None
 
 

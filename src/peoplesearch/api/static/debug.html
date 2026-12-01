@@ -332,7 +332,7 @@ function listBox(mode, hits, showSnippets, highlight = true) {
     const dup = seen.has(h.id);
     seen.add(h.id);
     const label = h.name || nameOf(h.id);
-    const extra = h.soft_matches != null ? `soft ${h.soft_matches} · prior ${fmt(h.prior, 2)}` : (h.kind ? esc(h.kind) : "");
+    const extra = h.soft_matches != null ? `${h.count != null ? `<b>count ${h.count}</b> · ` : ""}soft ${h.soft_matches} · prior ${fmt(h.prior, 2)}` : (h.kind ? esc(h.kind) : "");
     const snip = showSnippets && h.text ? `<div class="snip">${esc(h.text)}</div>`
       : h.evidence?.length ? `<div class="snip">${h.evidence.slice(0, 3).map(esc).join(" · ")}</div>` : "";
     return `<div class="row ${dup ? "dup" : ""}" ${highlight ? `data-eid="${esc(h.id)}"` : ""} title="${esc(h.id)}${h.chunk_id ? " · " + esc(h.chunk_id) : ""}">
@@ -381,19 +381,23 @@ function fusion(r, mainText) {
   for (const [mode, hits] of Object.entries(mainText?.lists || {})) sourceRanks[mode] = entityRanks(hits);
   const sources = Object.keys(sourceRanks);
   const parts = ["graph", "text", "soft"];
-  const max = Math.max(...f.lists.fused.map((x) => x.score), 1e-9);
+  // A counted query ("the most ...") ranks by count first; RRF parts only break ties, so they get the bar.
+  const counted = f.lists.fused.some((x) => x.breakdown.count != null);
+  const max = Math.max(...f.lists.fused.map((x) => parts.reduce((s, p) => s + (x.breakdown[p] || 0), 0)), 1e-9);
+  const cols = counted ? ["count", ...parts] : parts;
   const rows = f.lists.fused.map((x, i) => {
     const bar = parts.filter((p) => x.breakdown[p]).map((p) => `<span style="width:${(100 * x.breakdown[p]) / max}%;background:${COLORS[p]}" title="${p} ${fmt(x.breakdown[p], 5)}"></span>`).join("");
     return `<tr data-eid="${esc(x.id)}" ${i === f.k - 1 ? `style="border-bottom:2px solid var(--accent)"` : ""}>
       <td class="num">${i + 1}</td><td>${esc(nameOf(x.id))} <span class="muted mono">${esc(x.id)}</span></td>
       <td class="num">${fmt(x.score, 5)}</td><td><div class="bar">${bar}</div></td>
-      ${parts.map((p) => `<td class="num">${x.breakdown[p] != null ? fmt(x.breakdown[p], 5) : `<span class="muted">—</span>`}</td>`).join("")}
+      ${cols.map((p) => `<td class="num">${x.breakdown[p] != null ? fmt(x.breakdown[p], p === "count" ? 0 : 5) : `<span class="muted">—</span>`}</td>`).join("")}
       ${sources.map((s) => `<td class="num">${sourceRanks[s][x.id] ?? `<span class="muted">—</span>`}</td>`).join("")}
     </tr>`;
   }).join("");
   return `<section><h2>7 · Fusion <small>${f.total} candidates · ${f.graph_filters ? "graph hits are the candidate set; text re-ranks them" : "text hits are the candidates; graph only boosts"} · line marks the top ${f.k}</small></h2><div class="body">
+    ${counted ? `<p class="hint">ranked by count first (the query asked for the most); RRF parts only break ties between equal counts.</p>` : ""}
     <div class="legend"><span><i style="background:var(--graph)"></i>graph RRF</span><span><i style="background:var(--hybrid)"></i>text RRF</span><span><i style="background:var(--soft)"></i>soft-constraint bonus</span></div>
-    <table style="margin-top:6px"><tr><th>#</th><th>entity</th><th>score</th><th>breakdown</th>${parts.map((p) => `<th>${p}</th>`).join("")}${sources.map((s) => `<th>${esc(s)} rank</th>`).join("")}</tr>${rows}</table>
+    <table style="margin-top:6px"><tr><th>#</th><th>entity</th><th>score</th><th>breakdown</th>${cols.map((p) => `<th>${p}</th>`).join("")}${sources.map((s) => `<th>${esc(s)} rank</th>`).join("")}</tr>${rows}</table>
     ${f.total > f.lists.fused.length ? `<p class="hint">showing ${f.lists.fused.length} of ${f.total}.</p>` : ""}
   </div></section>`;
 }

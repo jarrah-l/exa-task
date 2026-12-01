@@ -79,20 +79,44 @@ def _school(c: Constraint, v: dict, P: _Params) -> str:
     return f"{v['s']}.key IN {P(c.resolved)}" if c.resolved else f"{v['s']}.key IN {P(_terms(c.value))}"
 
 
-def _staff(c: Constraint, v: dict, P: _Params) -> str:
-    """Company conditions that hold through one of its current employees."""
+def _staff_match(c: Constraint, v: dict, P: _Params, person: str = "") -> tuple[str, str]:
+    """Pattern and condition linking company ``v['c']`` to a current employee who satisfies ``c``.
+
+    ``person`` names the employee node, for queries that count or list them.
+    """
     c_ = v["c"]
     if c.field == "staff_past_employer":
         # Previously at the other company, and not merely a second current role there.
         other = _employer(c, {"c": "o_"}, P)
-        return (f"EXISTS {{ MATCH ({c_})<-[w_:WORKED_AT]-(:Person)-[x_:WORKED_AT]->(o_:Company) "
-                f"WHERE w_.is_current AND NOT x_.is_current AND o_ <> {c_} AND {other} }}")
+        return (f"({c_})<-[w_:WORKED_AT]-({person}:Person)-[x_:WORKED_AT]->(o_:Company)",
+                f"w_.is_current AND NOT x_.is_current AND o_ <> {c_} AND {other}")
     school = _school(c, {"s": "s_"}, P)
     founder = ""
     if c.field == "founder_school":
         founder = f" AND (w_.seniority = 'Founder' OR {_word_match('w_.title_norm', ['founder', 'co founder', 'cofounder'], P)})"
-    return (f"EXISTS {{ MATCH ({c_})<-[w_:WORKED_AT]-(:Person)-[:STUDIED_AT]->(s_:School) "
-            f"WHERE w_.is_current{founder} AND {school} }}")
+    return (f"({c_})<-[w_:WORKED_AT]-({person}:Person)-[:STUDIED_AT]->(s_:School)",
+            f"w_.is_current{founder} AND {school}")
+
+
+def _staff(c: Constraint, v: dict, P: _Params) -> str:
+    """Company conditions that hold through one of its current employees."""
+    pattern, where = _staff_match(c, v, P)
+    return f"EXISTS {{ MATCH {pattern} WHERE {where} }}"
+
+
+# How a counted staff constraint reads as evidence: "{n} {label} {values}".
+COUNT_LABELS = {
+    "staff_past_employer": "current employees previously at",
+    "staff_school": "current employees who studied at",
+    "founder_school": "current founders who studied at",
+}
+# Example people named in count evidence.
+COUNT_EXAMPLES = 3
+
+
+def _counted(constraints: Sequence[Constraint]) -> Constraint | None:
+    """The constraint whose matching people a company query counts and ranks by, if any."""
+    return next((c for c in constraints if c.aggregate and c.field in COUNT_LABELS and not c.negate), None)
 
 
 # field -> condition builder. ``v`` maps role names (p, w, c, e, s) to Cypher variables in scope.
@@ -239,22 +263,35 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
 
 
 def compile_company_query(constraints: Sequence[Constraint], limit: int) -> tuple[str, dict]:
+    """Companies matching ``constraints``. A counted staff constraint (``aggregate``) becomes a match on
+    its people, aggregated per company, so results are ordered by how many people satisfy it."""
     P = _Params()
     v = {"c": "c"}
-    conds = ["c.in_corpus"]
+    counted = _counted(constraints)
+    match, conds, carried = "(c:Company)", ["c.in_corpus"], ""
+    if counted is not None:
+        match, where = _staff_match(counted, v, P, person="m_")
+        match = match.replace("(c)", "(c:Company)", 1)
+        conds.append(where)
     soft = []
     for c in constraints:
+        if c is counted:
+            continue
         cond = CONDITIONS[c.field](c, v, P)
         if not c.required:
             soft.append(f"CASE WHEN {cond} THEN 1 ELSE 0 END")
         else:
             conds.append(f"NOT ({cond})" if c.negate else cond)
-    cypher = (f"MATCH (c:Company) WHERE {' AND '.join(conds)}\n"
-              f"WITH c, {' + '.join(soft) or '0'} AS soft\n"
-              "RETURN c.key AS id, c.prior AS prior, soft, c{.industry, .employees, .founded_year, "
-              ".total_funding, .revenue} AS facts\n"
-              f"ORDER BY soft DESC, prior DESC LIMIT {P(limit)}")
-    return cypher, P.values
+    lines = [f"MATCH {match} WHERE {' AND '.join(conds)}"]
+    if counted is not None:
+        lines.append(f"WITH c, count(DISTINCT m_) AS n, collect(DISTINCT m_.name)[..{COUNT_EXAMPLES}] AS examples")
+        carried = ", n, examples"
+    lines.append(f"WITH c{carried}, {' + '.join(soft) or '0'} AS soft")
+    order = "n DESC, " if counted is not None else ""
+    lines.append(f"RETURN c.key AS id, c.prior AS prior, soft{carried}, c{{.industry, .employees, .founded_year, "
+                 ".total_funding, .revenue} AS facts")
+    lines.append(f"ORDER BY {order}soft DESC, prior DESC LIMIT {P(limit)}")
+    return "\n".join(lines), P.values
 
 
 def _fmt_span(g: dict) -> str:
@@ -298,6 +335,7 @@ class PeopleGraph:
         cypher, params = compile_company_query(constraints, limit)
         trace.record("graph.cypher", cypher=cypher, params=_brief(params))
         used = {c.field for c in constraints}
+        counted = _counted(constraints)
         hits = []
         for row in self.db.read(cypher, **params):
             f = row["facts"]
@@ -310,7 +348,13 @@ class PeopleGraph:
             }
             ev = [Evidence(kind="graph", field=k, text=f"{k.replace('_', ' ')}: {v}")
                   for k, v in facts.items() if k in used and v is not None]
-            hits.append(GraphHit(row["id"], ev, row["soft"], row["prior"] or 0.0))
+            count = row.get("n")
+            if counted is not None:
+                names = ", ".join(x for x in row["examples"] if x)
+                ev.insert(0, Evidence(kind="graph", field=counted.field,
+                                      text=f"{count} {COUNT_LABELS[counted.field]} {' or '.join(counted.value)}"
+                                           + (f" (e.g. {names})" if names else "")))
+            hits.append(GraphHit(row["id"], ev, row["soft"], row["prior"] or 0.0, count=count))
         return hits
 
     def describe(self, target: str, ids: Sequence[str]) -> dict[str, dict[str, Any]]:

@@ -6,6 +6,8 @@ in one place so it can be reviewed, extended, or replaced by learned mappings wi
 
 from __future__ import annotations
 
+import re
+
 # Seniority levels, in the source data's own vocabulary (``management_level``), most senior first.
 SENIORITY_LEVELS = (
     "C-Level", "President/Vice President", "Vice President", "Founder", "Owner", "Partner", "Head", "Director",
@@ -148,6 +150,11 @@ FORMER_CUES = ("former", "formerly", "ex-", "ex ", "previously", "used to", "no 
                "has since left", "since left", "who left", "left ", "alumni", "alum ")
 # Phrases that make a school/company mention describe a company's founders ("founded by Stanford grads").
 FOUNDER_CUES = (" founded by ", " started by ", " founders ", " founder ", " co-founded by ", " cofounded by ")
+# Verbs that make a company query about the people it took on ("companies that hire from Meta").
+HIRE_CUES = frozenset("hire hires hired hiring recruit recruits recruited recruiting poach poached poaching".split())
+# Phrases asking to rank by how many people match rather than whether any do ("the most", "how many").
+COUNT_CUES = re.compile(r"\b(?:the most|most|how many|top(?: \d+)?|(?:largest|highest|biggest|greatest) "
+                        r"(?:number|share) of)\b")
 EVER_CUES = ("worked at", "has worked", "have worked", "who worked", "experience at", "background at", "ever")
 
 # Words that make a query about companies rather than people.

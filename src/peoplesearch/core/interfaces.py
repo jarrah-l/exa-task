@@ -21,6 +21,8 @@ class GraphHit:
     evidence: list[Evidence] = field(default_factory=list)
     soft_matches: int = 0  # how many soft (non-required) constraints this entity satisfied
     prior: float = 0.0  # query-independent quality prior, used only to break ties
+    # For a plan with an Aggregate.COUNT constraint: how many distinct related records satisfied it.
+    count: int | None = None
 
 
 @dataclass
@@ -35,7 +37,10 @@ class TextHit:
 
 class GraphStore(Protocol):
     def find(self, target: str, constraints: Sequence[Constraint], limit: int) -> list[GraphHit]:
-        """Entities of type ``target`` satisfying every required constraint (soft ones only score)."""
+        """Entities of type ``target`` satisfying every required constraint (soft ones only score).
+
+        If a constraint carries an ``aggregate``, each hit's ``count`` is set and hits come most first.
+        """
 
     def describe(self, target: str, ids: Sequence[str]) -> dict[str, dict[str, Any]]:
         """Display fields for the given entities."""

@@ -13,15 +13,15 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from peoplesearch.core.plan import Constraint, Op, QueryPlan, Temporal
+from peoplesearch.core.plan import Aggregate, Constraint, Op, QueryPlan, Temporal
 from peoplesearch.core.text import STOPWORDS
 
-from .catalog import COMPANY, PERSON
+from .catalog import CATALOG, COMPANY, PERSON
 from .gazetteer import Gazetteer
 from .normalize import fold
 from .vocab import (
-    COMPANY_TARGET_WORDS, EDUCATION_CUES, EMPLOYER_CUES, EMPLOYER_TRAILERS, EVER_CUES, EXEC_TITLES,
-    FORMER_CUES, FOUNDER_CUES, FUNCTION_HEADS, FUNCTION_TERMS, PEOPLE_NOUNS, PLACE_ALIASES, ROLE_TERMS, SENIORITY_TERMS,
+    COMPANY_TARGET_WORDS, COUNT_CUES, EDUCATION_CUES, EMPLOYER_CUES, EMPLOYER_TRAILERS, EVER_CUES, EXEC_TITLES,
+    FORMER_CUES, FOUNDER_CUES, FUNCTION_HEADS, HIRE_CUES, FUNCTION_TERMS, PEOPLE_NOUNS, PLACE_ALIASES, ROLE_TERMS, SENIORITY_TERMS,
 )
 
 MAX_NAME_TOKENS = 5
@@ -36,7 +36,7 @@ NOT_A_NAME = STOPWORDS | PEOPLE_NOUNS | COMPANY_TARGET_WORDS | frozenset(
 FILLER = frozenset(
     "based working work works currently employed matching who that whose people co now since left "
     "former formerly previously ex no longer ever worked attended alumni grads graduates role roles".split()
-)
+) | HIRE_CUES
 # Modifiers that make seniority a preference rather than a hard filter: "senior engineers" should
 # rank seniors first, not hide a strong "Staff Engineer" whose level the data labels "Specialist".
 SOFT_SENIORITY = frozenset("senior sr staff principal lead".split())
@@ -50,6 +50,7 @@ class _Ctx:
     # content exists, in which case they help phrase the semantic query ("backend *engineer*").
     role_tokens: set[int] = field(default_factory=set)
     constraints: list[Constraint] = field(default_factory=list)
+    limit: int | None = None
 
     @property
     def text(self) -> str:
@@ -91,8 +92,9 @@ class RuleParser:
         self._places(ctx, target)
         if target == PERSON:
             self._roles(ctx)
+        self._aggregate(ctx)
 
-        plan = QueryPlan(query=query, target=target, constraints=ctx.constraints, parser=self.name)
+        plan = QueryPlan(query=query, target=target, constraints=ctx.constraints, limit=ctx.limit, parser=self.name)
         plan.text_query = self._residual(ctx)
         return plan
 
@@ -235,7 +237,8 @@ class RuleParser:
                     ctx.take(i, j)
                 # "companies with ex-Uber people" describes the company's staff, not the company itself.
                 window = " " + " ".join(ctx.tokens[max(0, first[0] - 3):first[0]]) + " "
-                about_staff = any(c in window for c in FORMER_CUES) or bool(set(after) & EMPLOYER_TRAILERS)
+                about_staff = (any(c in window for c in FORMER_CUES) or bool(set(after) & EMPLOYER_TRAILERS)
+                               or bool(set(ctx.tokens[:first[0]]) & HIRE_CUES))
                 ctx.constraints.append(Constraint(field="staff_past_employer" if about_staff else "company", op=Op.IN,
                                                   value=[" ".join(ctx.tokens[i:j]) for i, j, _ in chain],
                                                   resolved=[k for _, _, ks in chain for k in ks]))
@@ -258,6 +261,19 @@ class RuleParser:
             for k in range(max(0, first[0] - 2), first[0]):
                 if ctx.tokens[k] in EMPLOYER_CUES:
                     ctx.consumed[k] = True
+
+    @staticmethod
+    def _aggregate(ctx: _Ctx) -> None:
+        """'companies that hire the most from X' / 'how many ...': rank the countable constraint by count."""
+        counted = next((c for c in ctx.constraints if (spec := CATALOG.get(c.field)) and spec.countable), None)
+        m = COUNT_CUES.search(ctx.text)
+        if counted is None or m is None:
+            return
+        counted.aggregate, counted.required = Aggregate.COUNT, True
+        start = len(ctx.text[: m.start()].split())
+        ctx.take(start, start + len(m.group(0).split()))
+        if (n := re.search(r"\btop (\d+)\b", m.group(0))) and int(n.group(1)) > 0:
+            ctx.limit = int(n.group(1))
 
     def _places(self, ctx: _Ctx, target: str) -> None:
         fld = "location" if target == PERSON else "company_location"

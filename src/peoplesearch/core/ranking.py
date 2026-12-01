@@ -84,5 +84,11 @@ def fuse(
             b = {"text": weights.text * _rrf(text_rank[eid])}
             fused.append(Fused(eid, sum(b.values()), b, None, chunks))
 
+    for f in fused:
+        if f.graph is not None and f.graph.count is not None:
+            # The user asked to rank by a count ("hire the most from Meta"), so the count leads and
+            # the RRF terms, which always sum to well under 1, only break ties between equal counts.
+            f.breakdown["count"] = float(f.graph.count)
+            f.score += f.graph.count
     fused.sort(key=lambda f: f.score, reverse=True)
     return fused

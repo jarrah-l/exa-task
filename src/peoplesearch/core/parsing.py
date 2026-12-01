@@ -19,7 +19,7 @@ from . import trace
 from .catalog import FieldCatalog, FieldSpec
 from .domain import Domain
 from .interfaces import KeyValueCache, QueryParser
-from .plan import Constraint, Op, QueryPlan, Temporal
+from .plan import Aggregate, Constraint, Op, QueryPlan, Temporal
 
 log = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ def render_prompt(domain: Domain) -> str:
         "You convert search queries into a JSON query plan. Reply with JSON only.",
         "",
         'Schema: {"target": <entity type>, "constraints": [{"field", "op", "value", "temporal", '
-        '"negate", "required"}], "text_query": <string or null>}',
+        '"negate", "required", "aggregate"}], "text_query": <string or null>, "limit": <integer or null>}',
         "",
         "Entity types (target):",
     ]
@@ -41,6 +41,8 @@ def render_prompt(domain: Domain) -> str:
         extra = f" Allowed values: {', '.join(f.allowed_values)}." if f.allowed_values else ""
         temporal = " Supports temporal." if f.temporal else ""
         ex = f" Example value: {f.example}." if f.example else ""
+        if f.countable:
+            ex += f" Countable: aggregate=count ranks by the number of {f.countable}."
         ops = "/".join(o.value for o in f.ops)
         lines.append(f"- {f.name}: {','.join(f.targets)} | {ops} | {f.description}{extra}{temporal}{ex}")
     lines += [
@@ -49,6 +51,9 @@ def render_prompt(domain: Domain) -> str:
         "range = [min, max] with null for open ends; similar = {\"name\": ..., \"description\": ...}.",
         "temporal: current | past | former (used to, and no longer does) | any. Default any.",
         "required: true for things the user insists on; false for preferences.",
+        "aggregate: \"count\" only on a countable field, when the user asks for the most / how many / "
+        "ranking by number (\"companies that hired the most ex-Google engineers\"); otherwise omit it.",
+        "limit: the number of results the user asks for (\"top 5\"); otherwise null.",
         "text_query: whatever the user wants that no field captures (topics, skills, what they work on), "
         "phrased for semantic search. null if nothing is left.",
         "",
@@ -87,13 +92,40 @@ def _canonical_values(spec: FieldSpec, values: list[str]) -> tuple[list[str], li
     return out, unknown
 
 
+def _positive_int(value: Any) -> int | None:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def _aggregate(value: Any, spec: FieldSpec, negate: bool, plan: QueryPlan) -> Aggregate | None:
+    """Keep an aggregate only where it means something: a countable, non-negated field, once per plan."""
+    if not value:
+        return None
+    try:
+        agg = Aggregate(str(value).lower())
+    except ValueError:
+        plan.notes.append(f"ignored unknown aggregate {value!r}")
+        return None
+    if not spec.countable or negate:
+        plan.notes.append(f"{spec.name} cannot be ranked by {agg.value}; ignored")
+        return None
+    if any(c.aggregate for c in plan.constraints):
+        plan.notes.append(f"only one constraint can be ranked by {agg.value}; ignored it on {spec.name}")
+        return None
+    return agg
+
+
 def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str | None, parser: str) -> QueryPlan:
     """Build a ``QueryPlan`` from untrusted JSON, keeping only what the catalog allows."""
     catalog: FieldCatalog = domain.catalog
     tgt = target or raw.get("target")
     if tgt not in domain.entities:
         tgt = domain.default_target
-    plan = QueryPlan(query=query, target=tgt, parser=parser, text_query=raw.get("text_query") or None)
+    plan = QueryPlan(query=query, target=tgt, parser=parser, text_query=raw.get("text_query") or None,
+                     limit=_positive_int(raw.get("limit")))
     for c in raw.get("constraints") or []:
         try:
             spec = catalog.get(c["field"])
@@ -111,10 +143,13 @@ def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str |
                     plan.notes.append(f"ignored unknown {spec.name} values {unknown}")
             if value in ([], None, {}):
                 continue
+            negate, required = bool(c.get("negate", False)), bool(c.get("required", True))
+            aggregate = _aggregate(c.get("aggregate"), spec, negate, plan)
             plan.constraints.append(
                 Constraint(
-                    field=spec.name, op=op, value=value, temporal=temporal,
-                    negate=bool(c.get("negate", False)), required=bool(c.get("required", True)),
+                    field=spec.name, op=op, value=value, temporal=temporal, negate=negate,
+                    # Counting what the user ranks by implies at least one must match.
+                    required=required or aggregate is not None, aggregate=aggregate,
                 )
             )
         except (KeyError, ValueError, TypeError) as e:
