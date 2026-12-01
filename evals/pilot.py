@@ -210,23 +210,40 @@ def main():
             card = labeller.records[q["entity_type"]][i].card.replace("\n", " / ")
             print(f"- {q['query_id']} {q['query'][:80]!r}\n  criteria: {criteria}\n  record {i}: {card[:500]}")
 
-    # ---- projection for the full run ----
+    # ---- projection for the full run, per set ----
     # Judge and triage answers are cached, so a rerun may make no such calls; fall back to the first pilot's rates.
     judge_cost_each = llm.cost["adjudicate"] / llm.calls["adjudicate"] if llm.calls["adjudicate"] else 0.0008
     triage_cost_each = llm.cost["triage"] / llm.calls["triage"] if llm.calls["triage"] else 0.0185
-    answerable_share = 1 - unanswerable / max(triaged, 1)
-    n_samples = len(groups["sample people"]) + len(groups["sample companies"])
-    sample_pairs = answerable_share * (len(groups["sample people"]) * len(people) + len(groups["sample companies"]) * len(companies))
-    synthetic_pairs = sum(len(labeller.pool(q)) for q in synthetic)
-    print(f"\nprojection: {n_samples} sample queries (~{answerable_share:.0%} answerable), {len(synthetic)} synthetic queries")
-    print(f"  ~{sample_pairs + synthetic_pairs:,.0f} pairs to screen; judge ${judge_cost_each * 1000:.2f} per 1k, "
-          f"triage ${triage_cost_each:.4f} per query")
+    sets = []  # (name, queries, queries needing screening+judging, mean pool size, triage calls)
+    synthetic_pools = [len(labeller.pool(q)) for q in synthetic]
+    sets.append(("synthetic", len(synthetic), len(synthetic), sum(synthetic_pools) / max(len(synthetic_pools), 1), 0))
+    for name in ("sample people", "sample companies"):
+        # Estimate from the sample queries triaged during this pilot: share answerable, pool after narrowing.
+        seen = [q for q in groups[name] if q["query_id"] in labeller.criteria_cache]
+        answerable = [q for q in seen if labeller.criteria_cache[q["query_id"]].get("answerable")]
+        share = len(answerable) / max(len(seen), 1)
+        pools = [len(labeller.pool(q)) for q in answerable] or [len(labeller.records[groups[name][0]["entity_type"]])]
+        n = len(groups[name])
+        sets.append((name, n, round(n * share), sum(pools) / len(pools), n))
+    print(f"\nprojection per set (judge ${judge_cost_each * 1000:.2f} per 1k calls, triage ${triage_cost_each:.4f} per query; "
+          f"samples estimated from the {triaged} triaged here):")
+    print(f"  {'set':18s} {'queries':>8s} {'labelled':>9s} {'mean pool':>10s} {'pairs':>10s}")
+    for name, n, labelled, pool, _ in sets:
+        print(f"  {name:18s} {n:8d} {labelled:9d} {pool:10,.0f} {labelled * pool:10,.0f}")
     for model, recall, _, keep, per_k, _ in rows:
-        pairs = sample_pairs + synthetic_pairs
-        adjudications = keep * pairs
-        total = pairs / 1000 * per_k + adjudications * judge_cost_each + n_samples * triage_cost_each
-        print(f"  with {model:38s}: ~{adjudications:,.0f} judge calls, ~${total:,.0f} total "
-              f"(screen ${pairs / 1000 * per_k:,.0f}, judge ${adjudications * judge_cost_each:,.0f})")
+        print(f"\n  with {model} (recall {recall:.1%}, passes {keep:.1%} to the judge):")
+        print(f"    {'set':18s} {'screen calls':>12s} {'screen $':>9s} {'judge calls':>12s} {'judge $':>8s} {'triage $':>9s} {'total $':>8s}")
+        grand = 0.0
+        for name, n, labelled, pool, triage_calls in sets:
+            pairs = labelled * pool
+            screen_calls = pairs / (1 if model.startswith(("jev:", "rerank:")) else args.screen_batch)
+            screen_usd, judge_calls = pairs / 1000 * per_k, keep * pairs
+            judge_usd, triage_usd = judge_calls * judge_cost_each, triage_calls * triage_cost_each
+            total = screen_usd + judge_usd + triage_usd
+            grand += total
+            print(f"    {name:18s} {screen_calls:12,.0f} {screen_usd:9,.0f} {judge_calls:12,.0f} {judge_usd:8,.0f} "
+                  f"{triage_usd:9,.0f} {total:8,.0f}")
+        print(f"    {'all':18s} {'':12s} {'':9s} {'':12s} {'':8s} {'':9s} {grand:8,.0f}")
     print("\npilot spend:\n" + llm.report())
 
 
