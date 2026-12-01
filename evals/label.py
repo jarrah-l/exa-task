@@ -121,7 +121,7 @@ Criteria:
 Record:
 {card}
 
-Reply with JSON: {{"criteria": [{{"criterion": "...", "verdict": "met|not_met|unknown", "evidence": "short quote from the record"}}]}}"""
+Reply with JSON: {{"criteria": [{{"criterion": "...", "verdict": "met|not_met|unknown", "evidence": "at most 8 words from the record"}}]}}"""
 
 SCREEN_BATCH = 10
 
@@ -160,6 +160,7 @@ class Labeller:
         self.triage_model, self.screen_model, self.judge_model = triage_model, self.screen_models[0], judge_model
         self.workers = workers
         self.direct_max = direct_max
+        self.max_judge = 500  # synthetic only: more screened-in records than this means "too broad", skip it
         self.screen_batch, self.screen_card = screen_batch, screen_card
         self.lock = threading.Lock()
         QRELS.mkdir(exist_ok=True)
@@ -348,6 +349,12 @@ class Labeller:
                     return None
                 kept |= {i for i in ids if verdicts[i] != "no"}
             candidates = [i for i in ids if i in kept]
+            if q["source"] == "synthetic" and len(candidates) > self.max_judge:
+                # So many survive screening that the answer set would almost surely pass MAX_TRUTH and the
+                # query be dropped anyway (~35% of kept records were relevant in the first runs). Skip
+                # the judge; the template's spares take its place.
+                return {"relevant_ids": [], "answerable": True, "criteria": criteria, "pool_size": len(ids),
+                        "screened_in": len(candidates), "too_broad": True}
         else:
             candidates = ids
         labels = self.adjudicate(q, criteria, candidates)
@@ -438,6 +445,7 @@ def main():
                     if MIN_TRUTH <= len(r["relevant_ids"]) <= MAX_TRUTH:
                         valid[q.get("template")] = valid.get(q.get("template"), 0) + 1
                 status = "incomplete, rerun to finish" if r is None else \
+                    f"too broad ({r['screened_in']} screened in), dropped" if r.get("too_broad") else \
                     f"pool {r['pool_size']}, screened in {r['screened_in']}, relevant {len(r['relevant_ids'])}" \
                     if r["answerable"] else "unanswerable in this corpus"
                 print(f"  [{n}/{len(todo)}] {q['query_id']} {q['query'][:60]!r}: {status}  (spent ${llm.total_cost:.2f})")
