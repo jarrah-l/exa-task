@@ -3,7 +3,11 @@
 The parser says what the user means in descriptive words ("artificial intelligence"); the data says which
 values exist. For every constraint whose field is a TAGS field with a vocabulary, the phrases are embedded
 and matched to the nearest vocabulary values; the union becomes ``constraint.resolved``, which the graph
-then matches exactly. All phrases of a plan share one embedding call.
+then matches exactly. A phrase that already is a vocabulary value uses the vector stored at ingest; the
+others share one embedding call, so a plan made only of real values resolves with no API call at all.
+
+``hints`` is the other direction: before the parser runs, it lists the values that contain words of the
+query, so the parser can answer with values the data really has.
 """
 
 from __future__ import annotations
@@ -56,14 +60,26 @@ class TagResolver:
                 plan.notes.append(f"No tag vocabulary for {c.field}; matched on keywords instead.")
         if not usable:
             return plan
-        phrases = list(dict.fromkeys(p for _, _, ps in usable for p in ps))
-        vectors = dict(zip(phrases, self.embed(phrases)))
+        vectors: dict[tuple[str, str], np.ndarray] = {}
+        missing: list[str] = []
+        for _, vocab, ps in usable:
+            for p in ps:
+                stored = vocab.vector(p)
+                if stored is not None:
+                    vectors[(vocab.name, p)] = stored
+                elif p not in missing:
+                    missing.append(p)
+        if missing:
+            embedded = dict(zip(missing, self.embed(missing)))
+            for _, vocab, ps in usable:
+                for p in ps:
+                    vectors.setdefault((vocab.name, p), embedded.get(p))
         events = []
         for c, vocab, ps in usable:
             matched: dict[str, float] = {}
             for p in ps:
-                top = vocab.match(vectors[p], self.tau, self.limit)
-                events.append({"field": c.field, "phrase": p,
+                top = vocab.match(vectors[(vocab.name, p)], self.tau, self.limit)
+                events.append({"field": c.field, "phrase": p, "embedded": p in missing,
                                "top": [{"value": v, "similarity": round(s, 4), "count": n} for v, s, n in top[:10]],
                                "matches": len(top)})
                 for v, s, _ in top:
@@ -72,5 +88,23 @@ class TagResolver:
                 c.resolved = sorted(matched, key=matched.get, reverse=True)[: self.limit]
             else:
                 plan.notes.append(f"No {c.field} tag is close enough to {ps}; matched on keywords instead.")
-        trace.record("resolve.tags", tau=self.tau, limit=self.limit, phrases=events)
+        trace.record("resolve.tags", tau=self.tau, limit=self.limit, embedded=len(missing), phrases=events)
         return plan
+
+    def hints(self, query: str, target: str | None = None) -> str | None:
+        """Vocabulary values containing words of the query, as a note for the parser; None if there are none."""
+        fields_by_vocab: dict[str, list[str]] = {}
+        for f in self.catalog:
+            if f.kind is FieldKind.TAGS and f.vocab and (target is None or target in f.targets):
+                fields_by_vocab.setdefault(f.vocab, []).append(f.name)
+        lines = []
+        for name, fields in fields_by_vocab.items():
+            vocab = self.vocabs.get(name)
+            found = vocab.containing(query) if vocab is not None else []
+            if found:
+                lines.append(f"- {', '.join(fields)}: " + ", ".join(f'"{v}" ({n})' for v, n in found))
+        if not lines:
+            return None
+        trace.record("resolve.hints", lines=lines)
+        return ("Values in the data containing words of the query (record count). Use the ones that fit the "
+                "user's meaning as they are, and add a descriptive phrase only for what they miss:\n" + "\n".join(lines))

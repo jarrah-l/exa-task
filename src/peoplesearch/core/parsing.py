@@ -222,18 +222,20 @@ class LLMParser:
         self.model = model
         self.extra_body = extra_body or {}
         self.system_prompt = render_prompt(domain)
-        self._cache: OrderedDict[tuple[str, str | None], QueryPlan] = OrderedDict()
+        self._cache: OrderedDict[tuple[str, str | None, str | None], QueryPlan] = OrderedDict()
         self._cache_size = cache_size
         # Raw LLM replies persisted across restarts. The key covers model, prompt and settings, so
         # editing the prompt or catalog is just a miss; replies are re-validated on every use.
         self._disk = disk_cache
 
-    async def parse(self, query: str, target: str | None = None) -> QueryPlan:
-        key = (" ".join(query.lower().split()), target)
+    async def parse(self, query: str, target: str | None = None, hints: str | None = None) -> QueryPlan:
+        key = (" ".join(query.lower().split()), target, hints)
         if key in self._cache:
             self._cache.move_to_end(key)
             return self._cache[key].model_copy(deep=True)
         user = query if not target else f"{query}\n(target is fixed: {target})"
+        if hints:
+            user = f"{user}\n\n{hints}"
         disk_key = hashlib.sha256("\x1f".join(
             [self.model, json.dumps(self.extra_body, sort_keys=True), self.system_prompt, user]).encode()).hexdigest()
         cached = self._disk.get(disk_key) if self._disk is not None else None
@@ -279,14 +281,15 @@ class SpeculativeParser:
         self.on_fast_plan = on_fast_plan
         self._background: set[asyncio.Task] = set()
 
-    async def parse(self, query: str, target: str | None = None) -> QueryPlan:
+    async def parse(self, query: str, target: str | None = None, hints: str | None = None) -> QueryPlan:
         if self.slow is None:
             plan = await self.fast.parse(query, target)
             trace.record("parse.rules", plan=plan.model_dump(mode="json"))
             trace.record("parse.llm", status="disabled")
             return plan
         t0 = time.perf_counter()
-        slow_task = asyncio.create_task(self.slow.parse(query, target))
+        slow_call = self.slow.parse(query, target, hints=hints) if hints else self.slow.parse(query, target)
+        slow_task = asyncio.create_task(slow_call)
         fast_plan = await self.fast.parse(query, target)
         trace.record("parse.rules", plan=fast_plan.model_dump(mode="json"),
                      ms=round((time.perf_counter() - t0) * 1000, 1))

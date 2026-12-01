@@ -126,3 +126,58 @@ def test_pipeline_runs_tag_resolution(tmp_path):
                     fallback_parser=None, resolver=Res())
     resp = asyncio.run(SearchPipeline(domain, Parser(), Exec(), tags=resolver).search("q"))
     assert resp.plan.constraints[0].resolved == ["pizza", "robotics"] and len(embed.calls) == 1
+
+
+# ---------------------------------------------------------------- values without an embedding call
+
+def test_phrase_that_is_a_value_resolves_from_its_stored_vector(tmp_path):
+    vocab = write_vocab(tmp_path)
+    embed = FakeEmbed()
+    resolver = TagResolver(CATALOG, {"company_tags": vocab}, embed, tau=0.6)
+    plan = resolver.resolve(_plan(("employer_industry", ["AI"])))
+    assert embed.calls == []  # "ai" is a value: its ingest-time vector is used
+    assert plan.constraints[0].resolved == ["ai", "machine learning"]
+    plan = resolver.resolve(_plan(("employer_industry", ["ai", "banking"])))
+    assert embed.calls == [["banking"]]  # only the phrase that is not a value is embedded
+    assert set(plan.constraints[0].resolved) == {"ai", "machine learning", "fintech"}
+
+
+def test_containing_finds_values_holding_runs_of_query_words(tmp_path):
+    vocab = write_vocab(tmp_path)
+    assert vocab.has("Machine Learning") == "machine learning" and vocab.has("learning") is None
+    found = dict(vocab.containing("experienced machine learning devs at ai companies"))
+    assert set(found) == {"machine learning", "ai"}
+    assert vocab.containing("pizza", per_phrase=1) == [("pizza", 4)]
+
+
+def test_hints_list_values_per_field_for_the_target_and_reach_the_parser(tmp_path):
+    vocab = write_vocab(tmp_path)
+    resolver = TagResolver(CATALOG, {"company_tags": vocab}, FakeEmbed())
+    hint = resolver.hints("devs at ai companies", "person")
+    assert '- employer_industry: "ai" (2)' in hint and "- industry:" not in hint
+    assert resolver.hints("nothing relevant here", "person") is None
+
+    seen = []
+
+    class Parser:
+        name = "fake"
+
+        async def parse(self, query, target=None, hints=None):
+            seen.append(hints)
+            return QueryPlan(query=query, target="person")
+
+    class Exec:
+        def retrieve(self, ex, k, depth):
+            from peoplesearch.core.executor import Retrieval
+            return Retrieval(fused=[], notes=[], timings_ms={})
+
+        def finish(self, ex, retrieval, k):
+            from peoplesearch.core.executor import ExecutionResult
+            return ExecutionResult(results=[], notes=[], timings_ms={})
+
+    domain = Domain("t", CATALOG, {}, "person", graph=None, text=None, fallback_parser=None,
+                    resolver=type("R", (), {"resolve": staticmethod(lambda p: p)})())
+    pipe = SearchPipeline(domain, Parser(), Exec(), tags=resolver)
+    asyncio.run(pipe.search("ai people", hints=True))
+    asyncio.run(pipe.search("ai people"))
+    assert seen[0] and '"ai"' in seen[0] and seen[1] is None

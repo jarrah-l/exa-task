@@ -104,7 +104,10 @@ class QueryParser(Protocol):
     name: str
 
     async def parse(self, query: str, target: str | None = None) -> QueryPlan:
-        """Turn a natural-language query into a plan. ``target`` forces the result entity type."""
+        """Turn a natural-language query into a plan. ``target`` forces the result entity type.
+
+        Parsers that can use context also accept ``hints=``: a note on values the data has (see
+        ``TagResolver.hints``)."""
 
 
 class Resolver(Protocol):

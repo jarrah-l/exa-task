@@ -3,13 +3,19 @@
 On disk, under ``<index_dir>/vocab/``: ``<name>.values.json`` (a list of ``{"value", "count"}``) and
 ``<name>.npy`` (float32, one L2-normalised row per value, in the same order). Search is a plain fp32
 matrix product: about 7 ms over 78k x 1536, where fp16 is an order of magnitude slower on CPU.
+
+Besides nearest-neighbour search, the index answers two questions without any embedding call: whether a
+phrase *is* a value (``has``), and which values contain a run of the query's words (``containing``), which
+is how candidate values are shown to the parser before it answers.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +23,12 @@ import numpy as np
 log = logging.getLogger(__name__)
 
 VOCAB_DIR = "vocab"
+
+_WORD = re.compile(r"[a-z0-9]+")
+
+
+def words(text: str) -> list[str]:
+    return _WORD.findall(text.lower())
 
 
 class VocabIndex:
@@ -29,6 +41,9 @@ class VocabIndex:
         self._values: list[str] = []
         self._counts: list[int] = []
         self._vectors: np.ndarray | None = None
+        self._by_value: dict[str, int] = {}  # lower-cased value -> row
+        self._by_word: dict[str, list[int]] = {}  # word -> rows whose value contains it
+        self._padded: list[str] = []  # each value's words joined and space-padded, for run matching
 
     @classmethod
     def for_index_dir(cls, index_dir: Path, name: str) -> "VocabIndex":
@@ -54,6 +69,13 @@ class VocabIndex:
                 self._values = [r["value"] for r in rows]
                 self._counts = [int(r["count"]) for r in rows]
                 self._vectors = vectors
+                self._by_value = {v.lower(): i for i, v in enumerate(self._values)}
+                self._padded = [" " + " ".join(words(v)) + " " for v in self._values]
+                by_word: dict[str, list[int]] = defaultdict(list)
+                for i, v in enumerate(self._values):
+                    for w in set(words(v)):
+                        by_word[w].append(i)
+                self._by_word = dict(by_word)
             except (OSError, ValueError, KeyError, TypeError) as e:
                 log.warning("vocabulary %r unavailable: %s", self.name, e)
             self._loaded = True
@@ -68,3 +90,39 @@ class VocabIndex:
             keep = keep[np.argpartition(-sims[keep], limit - 1)[:limit]]
         keep = keep[np.argsort(-sims[keep], kind="stable")]
         return [(self._values[i], float(sims[i]), self._counts[i]) for i in keep]
+
+    def has(self, phrase: str) -> str | None:
+        """The vocabulary's own spelling of ``phrase`` if it is a value (ignoring case), else None."""
+        if not self.available:
+            return None
+        i = self._by_value.get(phrase.strip().lower())
+        return None if i is None else self._values[i]
+
+    def vector(self, value: str) -> np.ndarray | None:
+        """The stored embedding of an exact value (as spelled by ``has``)."""
+        i = self._by_value.get(value.lower()) if self.available else None
+        return None if i is None else self._vectors[i]
+
+    def containing(self, text: str, max_words: int = 3, per_phrase: int = 3, limit: int = 24) -> list[tuple[str, int]]:
+        """Values that contain a run of 1..max_words consecutive words of ``text``: (value, count).
+
+        Longer runs come first, and within a run an exact value beats one that merely contains it, then
+        the more common value wins. Pure lookups over a word index, so it costs well under a millisecond
+        and needs no embedding.
+        """
+        if not self.available:
+            return []
+        tokens = words(text)
+        found: dict[str, int] = {}
+        for n in range(min(max_words, len(tokens)), 0, -1):
+            for start in range(len(tokens) - n + 1):
+                run = tokens[start:start + n]
+                rows = min((self._by_word.get(w, []) for w in run), key=len)
+                padded = " " + " ".join(run) + " "
+                hits = [i for i in rows if padded in self._padded[i]]
+                hits.sort(key=lambda i: (self._padded[i] != padded, -self._counts[i]))
+                for i in hits[:per_phrase]:
+                    found.setdefault(self._values[i], self._counts[i])
+                if len(found) >= limit:
+                    return list(found.items())[:limit]
+        return list(found.items())

@@ -73,4 +73,4 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
     tags = TagResolver(domain.catalog, domain.vocabs, domain.text.embed_queries, settings.tag_tau, settings.tag_limit)
     return SearchPipeline(domain, parser, executor, Backends.parse(settings.backends), tags,
                           verifier=make_verifier(settings), verify_default=settings.verify_enabled,
-                          total_deadline_ms=settings.total_deadline_ms)
+                          total_deadline_ms=settings.total_deadline_ms, hints_default=settings.vocab_hints)

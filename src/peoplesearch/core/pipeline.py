@@ -29,7 +29,7 @@ SPARSE_FIELD = 0.9
 class SearchPipeline:
     def __init__(self, domain: Domain, parser: QueryParser, executor: Executor, backends: Backends = Backends(),
                  tags: TagResolver | None = None, verifier: Verifier | None = None,
-                 verify_default: bool = False, total_deadline_ms: float = 900):
+                 verify_default: bool = False, total_deadline_ms: float = 900, hints_default: bool = False):
         self.domain = domain
         self.parser = parser
         self.executor = executor
@@ -38,23 +38,27 @@ class SearchPipeline:
         self.verifier = verifier
         self.verify_default = verify_default  # whether requests that don't choose verify
         self.total_deadline_ms = total_deadline_ms  # request budget the verifier must fit in
+        self.hints_default = hints_default  # whether the parser is shown matching vocabulary values
 
     async def search(
         self, query: str, k: int = 25, target: str | None = None, backends: Backends | None = None,
-        debug: bool = False, verify: bool | None = None,
+        debug: bool = False, verify: bool | None = None, hints: bool | None = None,
     ) -> SearchResponse:
         """Run a search. ``debug=True`` also returns a trace of every intermediate step; ``verify``
-        overrides whether the verifier rescores the top candidates."""
+        overrides whether the verifier rescores the top candidates, ``hints`` whether the parser is shown
+        vocabulary values that contain words of the query."""
         with trace.tracing() if debug else nullcontext() as collected:
-            response = await self._search(query, k, target, backends or self.backends, verify)
+            response = await self._search(query, k, target, backends or self.backends, verify, hints)
         if collected is not None:
             response.trace = collected.events
         return response
 
     async def _search(self, query: str, k: int, target: str | None, backends: Backends,
-                      verify: bool | None) -> SearchResponse:
+                      verify: bool | None, hints: bool | None) -> SearchResponse:
         t0 = time.perf_counter()
-        plan = await self.parser.parse(query, target)
+        use_hints = self.hints_default if hints is None else hints
+        note = self.tags.hints(query, target) if use_hints and self.tags else None
+        plan = await (self.parser.parse(query, target, hints=note) if note else self.parser.parse(query, target))
         t_parse = time.perf_counter()
         plan = self.domain.resolver.resolve(plan)
         if self.tags:

@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     # at most tag_limit values per field.
     tag_tau: float = 0.6
     tag_limit: int = 300
+    # Show the LLM parser the vocabulary values that contain words of the query, so it can answer with
+    # real values (resolved from stored vectors, no embedding call). Requests can override with ?hints=.
+    vocab_hints: bool = False
     # Retrieval systems searches may use: any of vector, lexical, graph (comma separated), or "all".
     # Requests can override this with ?backends=. Mainly for ablations.
     backends: str = "all"
