@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     # at most tag_limit values per field.
     tag_tau: float = 0.6
     tag_limit: int = 300
+    # Fusion bonus per satisfied soft constraint, in RRF units (core.ranking.RankWeights.soft_match).
+    soft_match_weight: float = 0.5
     # Show the LLM parser the vocabulary values that contain words of the query, so it can answer with
     # real values (resolved from stored vectors, no embedding call). Requests can override with ?hints=.
     vocab_hints: bool = False
