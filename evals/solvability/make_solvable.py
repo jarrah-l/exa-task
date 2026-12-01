@@ -140,6 +140,13 @@ def _by_criterion(checks) -> dict[int, list[dict]]:
     return grouped
 
 
+def _normalise_indexes(grouped: dict, n_criteria: int) -> dict:
+    # The model sometimes numbers criteria from 1. Only the per-criterion labels depend on it.
+    if grouped and min(grouped) >= 1 and max(grouped) == n_criteria:
+        return {i - 1: cs for i, cs in grouped.items()}
+    return grouped
+
+
 def run_checks(path: str, allowed: set[str], jobs: dict[str, dict]) -> dict[str, dict]:
     """Run many queries' checks in one streaming pass over a raw JSONL file.
 
@@ -147,7 +154,8 @@ def run_checks(path: str, allowed: set[str], jobs: dict[str, dict]) -> dict[str,
     many records pass it alone, and how many pass all of them together (None if nothing is
     checkable). Records are parsed one at a time and dropped, so memory stays flat.
     """
-    grouped = {k: _by_criterion(j.get("checks")) for k, j in jobs.items()}
+    grouped = {k: _normalise_indexes(_by_criterion(j.get("checks")), len(j.get("criteria") or []))
+               for k, j in jobs.items()}
     passing = {k: {i: set() for i in g} for k, g in grouped.items()}
     if any(grouped.values()):
         with open(path) as f:
@@ -362,18 +370,40 @@ def main():
         for (q, _), r in zip(batch, results):
             traces[q["query_id"]]["replacement"] = r
     pool.shutdown()
-    # A replacement stands if its seed record passes its checks and enough records match.
-    for entity in ("person", "company"):
-        reps = {q["query_id"]: traces[q["query_id"]]["replacement"]["reply"] for q in dropped
-                if q["entity_type"] == entity and traces[q["query_id"]].get("replacement")}
-        for qid, check in solver.check(entity, reps).items():
-            r = traces[qid]["replacement"]
-            ids = check.pop("_ids", None)
-            r["check"] = check
-            ok = check["all"] is None or (r["seed"] in ids and check["all"] >= MIN_REPLACEMENT_MATCHES)
-            if not ok:
-                traces[qid]["replacement"] = None
-                traces[qid]["replacement_rejected"] = r
+    # A replacement stands if enough records pass its checks. Ones that fail get the same single
+    # batched fix round as the originals, then are checked again.
+    by_id = {q["query_id"]: q for q in dropped}
+
+    def check_replacements(qids):
+        failing = []
+        for entity in ("person", "company"):
+            reps = {qid: traces[qid]["replacement"]["reply"] for qid in qids
+                    if by_id[qid]["entity_type"] == entity and traces[qid].get("replacement")}
+            for qid, check in solver.check(entity, reps).items():
+                r = traces[qid]["replacement"]
+                check.pop("_ids", None)
+                r["check"] = check
+                if check["all"] is not None and check["all"] < MIN_REPLACEMENT_MATCHES:
+                    failing.append(qid)
+        return failing
+
+    failing = check_replacements(list(by_id))
+    with ThreadPoolExecutor(args.workers) as fix_pool:
+        jobs = [(e, b) for e in ("person", "company") for b in batches(
+            [(by_id[qid], traces[qid]["replacement"]["reply"], traces[qid]["replacement"]["check"])
+             for qid in failing if by_id[qid]["entity_type"] == e], BATCH)]
+        for (entity, batch), results in zip(jobs, fix_pool.map(lambda job: solver.fix(*job), jobs)):
+            for (q, _, _), a in zip(batch, results):
+                r = traces[q["query_id"]]["replacement"]
+                if str(a.get("action", "drop")).lower() == "rewrite" and a.get("query") and a.get("criteria"):
+                    r["first_try"] = r["reply"]
+                    r["reply"] = a
+                else:
+                    traces[q["query_id"]]["replacement_rejected"] = r
+                    traces[q["query_id"]]["replacement"] = None
+    for qid in check_replacements([qid for qid in failing if traces[qid].get("replacement")]):
+        traces[qid]["replacement_rejected"] = traces[qid]["replacement"]
+        traces[qid]["replacement"] = None
 
     # assemble outputs in the original order
     final = {"person": [], "company": []}

@@ -29,7 +29,9 @@ company or school, a category value, a number range), add checks that code will 
 records: {{"criterion": <index from 0>, "field": "<field path from the profile>", "any_of": ["<substring>", ...]}}
 or {{"criterion": <i>, "field": "<field path>", "min": <number or null>, "max": <number or null>}}.
 Substring matching ignores case, so give the short distinctive form ("JPMorgan", "Texas", "Naval Academy").
-Several checks on one criterion must all hold; a record passes the request if it passes every
+A criterion's wording and its checks must test the same thing: if a check tests an employer's
+headquarters, the criterion must say "works at a company headquartered in X", not "based in X".
+Number criteria from 0. Several checks on one criterion must all hold; a record passes the request if it passes every
 checked criterion. Skip checks for fuzzy criteria (roles, seniority, loosely described industries):
 a reader judges those."""
 
