@@ -170,7 +170,8 @@ def _person_card(r: dict, max_positions: int = 8, max_summary_chars: int = 600) 
         company_bits = ", ".join(
             str(x) for x in [e.get("company_industry"), e.get("company_size_range"), e.get("company_hq_city")] if x
         )
-        lines.append(f"  - [{status}] {e.get('position_title')} at {e.get('company_name')} ({company_bits}); {when}")
+        where = f"; in {e['location']}" if e.get("location") else ""
+        lines.append(f"  - [{status}] {e.get('position_title')} at {e.get('company_name')} ({company_bits}); {when}{where}")
     if r.get("education"):
         lines.append("Education:")
         for ed in r["education"]:
@@ -187,13 +188,16 @@ def _person_card(r: dict, max_positions: int = 8, max_summary_chars: int = 600) 
 
 def _person_screen_card(r: dict, p: Person) -> str:
     positions = _sorted_positions(r)
-    now = "; ".join(f"{e.get('position_title')} at {e.get('company_name')}" for e in positions if _is_current(e))
-    past = "; ".join(f"{e.get('position_title')} at {e.get('company_name')}" for e in positions if not _is_current(e))
+    def line(e):
+        where = f" ({e['location']})" if e.get("location") else ""
+        return f"{e.get('position_title')} at {e.get('company_name')}{where}"
+    now = "; ".join(line(e) for e in positions if _is_current(e))
+    past = "; ".join(line(e) for e in positions if not _is_current(e))
     parts = [
         f"{p.name} ({p.location})",
         f"headline: {r.get('headline') or ''}",
-        f"now: {now[:240]}",
-        f"past: {past[:240]}",
+        f"now: {now[:260]}",
+        f"past: {past[:320]}",
         f"education: {'; '.join(p.schools[:3])}",
     ]
     if r.get("summary"):
