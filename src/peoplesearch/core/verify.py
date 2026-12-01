@@ -34,6 +34,7 @@ class VerifyOptions:
     model: str = "mongodb/rerank-3-lite"
     depth: int = 50  # fused candidates rescored
     weight: float = 0.5  # share of the blended score taken from the verifier (1.0 = verifier order only)
+    max_chars: int | None = None  # cut each card to this many characters (fewer tokens, faster); None = whole card
 
 
 @dataclass
@@ -54,8 +55,9 @@ def _min_max(values: list[float]) -> list[float]:
 
 class Verifier:
     def __init__(self, scorer: Scorer, depth: int = 50, weight: float = 0.5, margin_ms: float = SAFETY_MARGIN_MS,
-                 min_budget_ms: float = MIN_BUDGET_MS):
+                 min_budget_ms: float = MIN_BUDGET_MS, max_chars: int | None = None):
         self.scorer = scorer
+        self.max_chars = max_chars
         self.depth = depth
         self.weight = weight
         self.margin_ms = margin_ms
@@ -92,7 +94,7 @@ class Verifier:
 
     async def _score(self, query: str, candidates: list[Fused], load_cards: CardLoader) -> Scored:
         cards = await load_cards([c.id for c in candidates])
-        result = await self.scorer.score(query, [cards.get(c.id, "") for c in candidates])
+        result = await self.scorer.score(query, [cards.get(c.id, "")[: self.max_chars] for c in candidates])
         scored = result if isinstance(result, Scored) else Scored(list(result))
         if len(scored.scores) != len(candidates):
             raise ValueError("scorer returned the wrong number of scores")

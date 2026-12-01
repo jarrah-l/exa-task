@@ -47,6 +47,7 @@ async def search(
     rerank_depth: int | None = Query(None, ge=1, le=500, description="how many fused candidates to rerank"),
     rerank_weight: float | None = Query(
         None, ge=0, le=1, description="share of the final score from the reranker (1 = reranker order only)"),
+    rerank_chars: int | None = Query(None, ge=50, le=4000, description="cut each reranked card to this many characters"),
     deadline_ms: int | None = Query(
         None, ge=100, le=30000, description="request latency budget the reranker must fit in (default: server)"),
 ) -> SearchResponse:
@@ -57,7 +58,7 @@ async def search(
     pipeline = state["pipeline"]
     enabled = None if rerank is None else rerank.lower() != "none"
     verify = pipeline.with_overrides(enabled=enabled, model=rerank if enabled else None, depth=rerank_depth,
-                                     weight=rerank_weight)
+                                     weight=rerank_weight, max_chars=rerank_chars)
     return await pipeline.search(q, k or state["settings"].default_k, target=type, backends=chosen,
                                  debug=debug, verify=verify, deadline_ms=deadline_ms)
 

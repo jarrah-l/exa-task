@@ -79,7 +79,7 @@ class SearchPipeline:
         retrieval = await run_in_threadpool(self.executor.retrieve, ex, k, verify.depth if verify.enabled else 0)
         rerank = None
         if verify.enabled and retrieval.fused:
-            verifier = Verifier(self.scorer_for(verify.model), verify.depth, verify.weight)
+            verifier = Verifier(self.scorer_for(verify.model), verify.depth, verify.weight, max_chars=verify.max_chars)
             remaining_ms = deadline_ms - (time.perf_counter() - t0) * 1000
             load_cards = partial(run_in_threadpool, self.domain.render_cards, ex.target)
             verified = await verifier.rerank(query, retrieval.fused, load_cards, remaining_ms)

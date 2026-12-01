@@ -122,3 +122,9 @@ def test_card_renderer_adds_profile_text_only():
 
     assert CardRenderer(Graph(), Text())("person", ["p1", "p2"]) == {
         "p1": "facts p1\nAbout: builds ML systems", "p2": "facts p2"}
+
+
+def test_max_chars_cuts_cards():
+    scorer = FakeScorer()
+    rerank(Verifier(scorer, max_chars=4), fused("a"))
+    assert scorer.calls == [("q", ["card"])]

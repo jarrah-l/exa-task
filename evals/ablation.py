@@ -315,6 +315,7 @@ def main():
                         "(default: don't send rerank parameters at all)")
     parser.add_argument("--rerank-depth", type=int, default=50, help="candidates the reranker sees (with --rerank)")
     parser.add_argument("--rerank-weight", type=float, help="share of the score from the reranker (server default if unset)")
+    parser.add_argument("--rerank-chars", type=int, help="cut each card the reranker reads to this many characters")
     parser.add_argument("--deadline-ms", type=int, help="request budget sent to the service; set it high to measure "
                         "rerank quality without timeouts (the rerank time is still recorded)")
     parser.add_argument("--name", default="ablation", help="output files are runs/<name>.summary.json and .md")
@@ -331,6 +332,7 @@ def main():
     depth = args.rerank_depth if args.rerank else None
     variants = [(combo, rerank) for combo in combos for rerank in reranks]
     server_params = {key: value for key, value in (("rerank_weight", args.rerank_weight),
+                                                    ("rerank_chars", args.rerank_chars),
                                                     ("deadline_ms", args.deadline_ms)) if value is not None}
 
     summary, per_combo = {}, {}
@@ -339,6 +341,8 @@ def main():
         name = variant_name(combo, rerank, depth)
         if rerank and args.rerank_weight is not None:
             name += f" w{args.rerank_weight:g}"
+        if rerank and args.rerank_chars is not None:
+            name += f" c{args.rerank_chars}"
         if args.rescore:
             saved = {cache_key(line): line for line in load_jsonl(run_file(runs_dir, name))}
             run_lines = [{**saved[cache_key(q)], "query_id": q["query_id"]} for q, _ in queries if cache_key(q) in saved]
