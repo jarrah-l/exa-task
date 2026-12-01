@@ -31,7 +31,7 @@ EmbedQueries = Callable[[Sequence[str]], np.ndarray]
 
 class TagResolver:
     def __init__(self, catalog: FieldCatalog, vocabs: Mapping[str, VocabIndex], embed: EmbedQueries,
-                 tau: float = 0.6, limit: int = 300, local_embed: EmbedQueries | None = None,
+                 tau: float = 0.7, limit: int = 300, local_embed: EmbedQueries | None = None,
                  hint_neighbours: int = 8):
         self.catalog = catalog
         self.vocabs = vocabs

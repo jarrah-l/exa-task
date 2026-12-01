@@ -279,7 +279,8 @@ class SpeculativeParser:
     name = "speculative"
 
     def __init__(self, fast: QueryParser, slow: QueryParser | None, deadline_ms: int,
-                 on_fast_plan: Callable[[QueryPlan], None] | None = None):
+                 on_fast_plan: Callable[[QueryPlan], None] | None = None,
+                 choose_target: Callable[[str], str | None] | None = None):
         self.fast = fast
         self.slow = slow
         self.deadline = deadline_ms / 1000
@@ -287,6 +288,9 @@ class SpeculativeParser:
         # query. The LLM plan usually asks for the same text, so its search then finds it ready.
         self.on_fast_plan = on_fast_plan
         self._background: set[asyncio.Task] = set()
+        # When the fallback plan is used and the caller fixed no target, this picks one (e.g.
+        # core.target.TargetChooser); the fallback parser alone can only assume the default type.
+        self.choose_target = choose_target
 
     async def parse(self, query: str, target: str | None = None, hints: str | None = None) -> QueryPlan:
         if self.slow is None:
@@ -319,4 +323,18 @@ class SpeculativeParser:
             slow_task.add_done_callback(self._background.discard)
             slow_task.add_done_callback(lambda t: t.cancelled() or t.exception())  # silence warnings
             fast_plan.notes.append(f"LLM parser missed the {int(self.deadline * 1000)} ms deadline; used rule-based plan")
-        return fast_plan
+        return await self._retarget(fast_plan, query, target)
+
+    async def _retarget(self, plan: QueryPlan, query: str, target: str | None) -> QueryPlan:
+        if target is not None or self.choose_target is None:
+            return plan
+        try:
+            chosen = await asyncio.to_thread(self.choose_target, query)
+        except Exception as e:  # noqa: BLE001 - a failed guess keeps the default type
+            log.warning("target choice failed: %s", e)
+            return plan
+        if not chosen or chosen == plan.target:
+            return plan
+        retargeted = await self.fast.parse(query, chosen)
+        retargeted.notes = plan.notes + [f"target {chosen} chosen by similarity to the entity descriptions"]
+        return retargeted

@@ -115,7 +115,7 @@ To add a filterable attribute: add a `FieldSpec` (with its `kind`) to `domain/pe
 Environment variables (prefix `PS_`, see `config.py`): `PS_EMBED_MODEL`
 (default `openai/text-embedding-3-small` through OpenRouter, with the same key as the LLM parser),
 `PS_EMBED_BASE_URL` / `PS_EMBED_API_KEY_FILE` (for example to use api.openai.com with an OpenAI key), `PS_LLM_MODEL`, `PS_LLM_PROVIDERS` (OpenRouter provider order,
-default `Cerebras,Groq`), `PS_LLM_DEADLINE_MS`, `PS_TAG_TAU` (0.6), `PS_VERIFY_ENABLED`, `PS_VERIFY_MODEL`, `PS_VERIFY_DEPTH`, `PS_VERIFY_WEIGHT`, `PS_TOTAL_DEADLINE_MS`, `PS_BACKENDS` (default `all`), `PS_NEO4J_URI`, ...
+default `Cerebras,Groq`), `PS_LLM_DEADLINE_MS`, `PS_TAG_TAU` (0.7), `PS_VERIFY_ENABLED`, `PS_VERIFY_MODEL`, `PS_VERIFY_DEPTH`, `PS_VERIFY_WEIGHT`, `PS_TOTAL_DEADLINE_MS`, `PS_BACKENDS` (default `all`), `PS_NEO4J_URI`, ...
 
 ### Alternate names
 

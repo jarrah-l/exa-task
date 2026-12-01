@@ -13,6 +13,7 @@ from peoplesearch.core.executor import Executor
 from peoplesearch.core.parsing import LLMParser, SpeculativeParser
 from peoplesearch.core.pipeline import SearchPipeline
 from peoplesearch.core.ranking import RankWeights
+from peoplesearch.core.target import TargetChooser
 from peoplesearch.core.resolution import TagResolver
 from peoplesearch.core.routing import route
 from peoplesearch.domain.people import build_domain
@@ -82,8 +83,9 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
         if text_query:
             domain.text.prefetch([text_query])
 
+    chooser = TargetChooser({e.name: e.description for e in domain.entities.values()}, domain.text.embed_queries)
     parser = SpeculativeParser(domain.fallback_parser, make_llm_parser(settings, domain), settings.llm_deadline_ms,
-                               on_fast_plan=warm_text_query)
+                               on_fast_plan=warm_text_query, choose_target=chooser.choose)
     executor = Executor(domain, max_graph_candidates=settings.max_graph_candidates,
                         weights=RankWeights(soft_match=settings.soft_match_weight))
     local = make_value_embedder(settings)

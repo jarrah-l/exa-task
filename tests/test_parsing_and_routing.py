@@ -278,3 +278,31 @@ def test_closed_values_rank_unless_marked_required():
     plan = validate_plan(raw, "technical founders from stanford", _prompt_domain(), None, "llm")
     required = {c.field: c.required for c in plan.constraints}
     assert required == {"function": False, "seniority": True, "school": True}
+
+
+def test_fallback_plan_takes_the_target_nearest_the_query_when_the_llm_is_late():
+    import numpy as np
+
+    from peoplesearch.core.target import TargetChooser
+
+    space = {"person: people": [1, 0], "company: firms": [0, 1], "consulting firms with 50-500 staff": [0.2, 1]}
+    chooser = TargetChooser({"person": "people", "company": "firms"},
+                            lambda texts: np.array([space[t] for t in texts], dtype=np.float32))
+    assert chooser.choose("consulting firms with 50-500 staff") == "company"
+
+    class Fast:
+        name = "fallback"
+
+        async def parse(self, q, target=None):
+            return QueryPlan(query=q, target=target or "person")
+
+    class Slow:
+        name = "llm"
+
+        async def parse(self, q, target=None):
+            await asyncio.sleep(1)
+
+    parser = SpeculativeParser(Fast(), Slow(), deadline_ms=10, choose_target=chooser.choose)
+    plan = asyncio.run(parser.parse("consulting firms with 50-500 staff"))
+    assert plan.target == "company" and any("missed" in n for n in plan.notes)
+    assert asyncio.run(parser.parse("consulting firms with 50-500 staff", "person")).target == "person"

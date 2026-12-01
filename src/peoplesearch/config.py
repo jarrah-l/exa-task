@@ -59,7 +59,7 @@ class Settings(BaseSettings):
     max_graph_candidates: int = 2000
     # TAGS fields (company industry/categories): a phrase matches vocabulary values at cosine >= tag_tau,
     # at most tag_limit values per field.
-    tag_tau: float = 0.6
+    tag_tau: float = 0.7  # tuned on the train split (0.6 -> 0.7: +0.04-0.05 P@10), held on held-out
     tag_limit: int = 300
     # Fusion bonus per satisfied soft constraint, in RRF units (core.ranking.RankWeights.soft_match).
     soft_match_weight: float = 0.5
