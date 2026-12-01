@@ -343,16 +343,30 @@ function listBox(mode, hits, showSnippets, highlight = true) {
     <div class="rows">${rows || `<p class="empty" style="padding:8px">no hits</p>`}</div></div>`;
 }
 
+// Why a retrieval list is absent, so "not run" is never mistaken for "found nothing".
+function whyNotRun(r, mode, mainText) {
+  const ex = first(r, "route")?.execution_plan;
+  if (mode === "hybrid" && mainText) return `text search ran in ${mainText.mode} mode, so there was no hybrid fusion`;
+  if (mode !== "hybrid" && !r.backends.includes(mode)) return `${mode} backend switched off`;
+  if (mode === "hybrid" && !(r.backends.includes("vector") && r.backends.includes("lexical"))) return "needs both vector and lexical on";
+  if (!ex?.text_query) return `route=${r.route}: the plan left no free text, so every part of the query became a graph constraint`;
+  if (r.notes.some((n) => /required constraints/.test(n))) return "the graph found no candidates, so text search was skipped";
+  return "not run";
+}
+
+function notRun(mode, reason) {
+  return `<div class="list"><h4><span style="color:${COLORS[mode]}">${esc(mode)}</span><span class="muted">not run</span></h4>
+    <p class="empty" style="padding:8px">${esc(reason)}</p></div>`;
+}
+
 function retrieval(r, mainText) {
   const g = first(r, "graph");
-  if (!g && !mainText) return "";
-  const order = ["vector", "lexical", "hybrid"];
-  const textLists = mainText ? Object.entries(mainText.lists).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])) : [];
   return `<section><h2>6 · Retrieval lists before fusion <small>text lists are chunks (one entity can appear more than once; repeats greyed); hybrid = LanceDB RRF of vector + lexical</small></h2><div class="body">
     ${mainText ? `<div class="hint" style="margin-bottom:8px">text query <span class="mono">${esc(mainText.query)}</span> on <span class="mono">${esc(mainText.collection)}</span>, limit ${mainText.limit}${mainText.where ? ` · where <span class="mono">${esc(mainText.where)}</span>` : ""}</div>` : ""}
     <div class="cols">
       ${g ? listBox("graph", g.lists.graph, false) : ""}
-      ${textLists.map(([mode, hits]) => listBox(mode, hits, true)).join("")}
+      ${["vector", "lexical", "hybrid"].map((m) => mainText?.lists[m] ? listBox(m, mainText.lists[m], true)
+                                                                    : notRun(m, whyNotRun(r, m, mainText))).join("")}
     </div>
     ${g && g.total > g.lists.graph.length ? `<p class="hint">graph list shows the first ${g.lists.graph.length} of ${g.total}.</p>` : ""}
   </div></section>`;
