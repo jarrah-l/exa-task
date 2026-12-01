@@ -298,7 +298,7 @@ class PeopleGraph:
         else:
             rows = self.db.read(
                 "MATCH (p:Person) WHERE p.id IN $ids RETURN p.id AS id, "
-                "p{.name, .headline, .title, .company, .location, .linkedin_url} AS card", ids=list(ids))
+                "p{.name, .headline, .title, .company, .location, .linkedin_url, .duplicate_ids} AS card", ids=list(ids))
         return {r["id"]: r["card"] for r in rows}
 
     # ---- write ----
