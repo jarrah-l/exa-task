@@ -46,7 +46,8 @@ QRELS = HERE / "qrels"
 MIN_TRUTH, MAX_TRUTH = 2, 300
 
 DEFAULT_TRIAGE_MODEL = "openai/gpt-5@medium"
-DEFAULT_SCREEN_MODEL = "openai/gpt-oss-120b"  # provisional until pilot 2 picks one; Gemini is blocked by the account's zero-data-retention setting
+# Pilot 3: this pair kept 95.6% of the judge's relevant records (each alone: 85-87%), passing ~8% on.
+DEFAULT_SCREEN_MODEL = ["deepseek/deepseek-v4.1-flash-1017@off", "openai/gpt-5-nano@low"]
 DEFAULT_JUDGE_MODEL = "openai/gpt-5-mini@low"
 
 CORPUS_FACTS = """The dataset holds about 4,900 LinkedIn-style person profiles and 5,000 company records.
@@ -107,6 +108,10 @@ The record below is the ground truth: judge only from what it says, not from wha
            "San Francisco, California" satisfies "located in the US")
   not_met  the record contradicts it
   unknown  the record doesn't say enough either way
+Judge the substance, not keywords. A support role is not the role it supports: an executive assistant
+or "VP Admin Coordinator" is not an executive, and sales enablement doesn't lead a sales team. For a
+criterion about an employer's sector, judge what that employer itself does, from its description,
+industry and keywords; a company that only sells to that sector, or a past employer, doesn't count.
 
 Search request: {query}
 
@@ -150,7 +155,9 @@ class Labeller:
                  screen_card: str = "full"):
         self.llm = llm
         self.records = {"person": people, "company": companies}
-        self.triage_model, self.screen_model, self.judge_model = triage_model, screen_model, judge_model
+        # Several screen models: a record goes on to the judge if ANY of them keeps it (their misses differ).
+        self.screen_models = [screen_model] if isinstance(screen_model, str) else list(screen_model)
+        self.triage_model, self.screen_model, self.judge_model = triage_model, self.screen_models[0], judge_model
         self.workers = workers
         self.direct_max = direct_max
         self.screen_batch, self.screen_card = screen_batch, screen_card
@@ -334,10 +341,13 @@ class Labeller:
             return {"relevant_ids": [], "answerable": False, "criteria": criteria, "pool_size": 0, "screened_in": 0}
         ids = self.pool(q)
         if len(ids) > self.direct_max:
-            verdicts = self.screen(q, criteria, ids)
-            if len(verdicts) < len(ids):
-                return None
-            candidates = [i for i in ids if verdicts[i] != "no"]
+            kept = set()
+            for model in self.screen_models:
+                verdicts = self.screen(q, criteria, ids, model=model)
+                if len(verdicts) < len(ids):
+                    return None
+                kept |= {i for i in ids if verdicts[i] != "no"}
+            candidates = [i for i in ids if i in kept]
         else:
             candidates = ids
         labels = self.adjudicate(q, criteria, candidates)
@@ -381,7 +391,8 @@ def main():
     parser.add_argument("--companies", required=True)
     parser.add_argument("--key-file")
     parser.add_argument("--triage-model", default=DEFAULT_TRIAGE_MODEL)
-    parser.add_argument("--screen-model", default=DEFAULT_SCREEN_MODEL)
+    parser.add_argument("--screen-model", nargs="+", default=DEFAULT_SCREEN_MODEL,
+                        help="one or more; a record is judged if any screener keeps it")
     parser.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL)
     parser.add_argument("--workers", type=int, default=16)
     parser.add_argument("--direct-max", type=int, default=60, help="pools up to this size skip screening")
@@ -397,7 +408,7 @@ def main():
     people = load_people(args.people, companies)
     llm = None if args.dry_run else OpenRouter(args.key_file, args.max_usd)
     if llm:
-        llm.check_models([args.triage_model, args.screen_model, args.judge_model])
+        llm.check_models([args.triage_model, *args.screen_model, args.judge_model])
     labeller = Labeller(llm, people, companies, args.triage_model, args.screen_model, args.judge_model,
                         args.workers, args.direct_max, args.screen_batch, args.screen_card)
     models = {"triage_model": args.triage_model, "screen_model": args.screen_model, "judge_model": args.judge_model}
