@@ -57,6 +57,9 @@ class Executor:
         timer = _Timer()
         notes = list(ex.notes)
         entity = self.domain.entity(ex.target)
+        # Embed the text query while expansion and the graph query run (matters for API embedders).
+        if ex.text_query:
+            self.domain.text.prefetch([ex.text_query])
 
         with timer("expand"):
             graph_constraints = list(ex.graph) + [self._expand(c, ex.target, notes) for c in ex.expansions]
@@ -98,13 +101,14 @@ class Executor:
         spec = self.catalog.get(c.field)
         assert spec and spec.expansion
         seed = c.value if isinstance(c.value, str) else " ".join(str(v) for v in (c.value or {}).values() if v)
+        seed_vector = None
         if c.resolved:
             # The exemplar is a known entity: search with its own description, which says far more
-            # about what it does than its name.
+            # about what it does than its name, and its stored vector, which needs no embedding call.
             docs = self.domain.text.fetch(spec.expansion.collection, c.resolved[:1])
             if docs:
-                seed = docs[0].text[:1000]
-        hits = self.domain.text.search(spec.expansion.collection, seed, limit=spec.expansion.top_n)
+                seed, seed_vector = docs[0].text[:1000], docs[0].vector
+        hits = self.domain.text.search(spec.expansion.collection, seed, limit=spec.expansion.top_n, vector=seed_vector)
         ids, names = [], []
         for h in hits:
             if h.entity_id not in ids:

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 import lancedb
+import numpy as np
 from lancedb.index import FTS
 from lancedb.rerankers import RRFReranker
 
@@ -79,12 +80,18 @@ class LanceTextStore:
         if not ids:
             return []
         rows = self._table(collection).search().where(f"entity_id IN ({_sql_list(ids)})").limit(len(ids) * 50).to_list()
-        return [self._hit(r, 0.0) for r in rows]
+        return [self._hit(r, 0.0, keep_vector=True) for r in rows]
+
+    def prefetch(self, texts: Sequence[str]) -> None:
+        prefetch = getattr(self.embedder, "prefetch", None)  # only remote embedders benefit
+        if prefetch:
+            prefetch([t for t in texts if t])
 
     @staticmethod
-    def _hit(row: dict, score: float) -> TextHit:
+    def _hit(row: dict, score: float, keep_vector: bool = False) -> TextHit:
         meta = {k: v for k, v in row.items() if k not in BASE_COLUMNS and not k.startswith("_")}
-        return TextHit(row["entity_id"], row["chunk_id"], row["text"], score, meta)
+        vector = np.asarray(row["vector"], dtype=np.float32) if keep_vector else None
+        return TextHit(row["entity_id"], row["chunk_id"], row["text"], score, meta, vector)
 
     def search(
         self,
@@ -93,6 +100,7 @@ class LanceTextStore:
         limit: int,
         restrict_ids: Sequence[str] | None = None,
         where: str | None = None,
+        vector: np.ndarray | None = None,
     ) -> list[TextHit]:
         filters = [where] if where else []
         if restrict_ids is not None:
@@ -102,7 +110,7 @@ class LanceTextStore:
         q = (
             self._table(collection)
             .search(query_type="hybrid")
-            .vector(self.embedder.embed_query(text))
+            .vector(vector if vector is not None else self.embedder.embed_query(text))
             .text(text)
             .limit(limit)
             .rerank(self.reranker)

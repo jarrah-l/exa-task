@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+from collections import OrderedDict
+from concurrent.futures import Future, ThreadPoolExecutor
 from functools import lru_cache
 from typing import Sequence
 
@@ -72,6 +75,10 @@ class OpenAIEmbedder:
         self.name = f"openai-{model}"
         self.concurrency = max(1, concurrency)
         self.request_batch = request_batch
+        # Query embeddings are memoised as futures, so a search can wait on one that prefetch() started.
+        self._queries: OrderedDict[str, Future] = OrderedDict()
+        self._lock = threading.Lock()
+        self._pool = ThreadPoolExecutor(4)
         self.dim = len(self.embed_query("probe"))
 
     def _create(self, texts: list[str]) -> list[list[float]]:
@@ -80,16 +87,36 @@ class OpenAIEmbedder:
         return [d.embedding for d in sorted(resp.data, key=lambda d: d.index)]
 
     def embed_documents(self, texts: Sequence[str]) -> np.ndarray:
-        from concurrent.futures import ThreadPoolExecutor
-
         batches = [list(texts[i : i + self.request_batch]) for i in range(0, len(texts), self.request_batch)]
         with ThreadPoolExecutor(self.concurrency) as pool:
             out = [v for batch in pool.map(self._create, batches) for v in batch]
         return _normalise(np.array(out))
 
-    @lru_cache(maxsize=4096)
+    def prefetch(self, texts: Sequence[str]) -> None:
+        for t in texts:
+            self._query_future(t)
+
     def embed_query(self, text: str) -> np.ndarray:
-        return _normalise(np.array(self._create([text])[0]))
+        future = self._query_future(text)
+        try:
+            return future.result()
+        except Exception:
+            with self._lock:  # don't memoise failures
+                if self._queries.get(text) is future:
+                    del self._queries[text]
+            raise
+
+    def _query_future(self, text: str) -> Future:
+        with self._lock:
+            future = self._queries.get(text)
+            if future is None:
+                future = self._pool.submit(lambda: _normalise(np.array(self._create([text])[0])))
+                self._queries[text] = future
+                if len(self._queries) > 4096:
+                    self._queries.popitem(last=False)
+            else:
+                self._queries.move_to_end(text)
+            return future
 
 
 def make_embedder(settings) -> "FastEmbedEmbedder | WordLlamaEmbedder | OpenAIEmbedder":
