@@ -22,7 +22,7 @@ logs:
 # ---- local development: Neo4j in Docker, the API in a local venv (fastest on a Mac) ----
 
 install:
-	python3 -m venv .venv && .venv/bin/pip install -q -e ".[fastembed,wordllama,dev]"
+	python3 -m venv .venv && .venv/bin/pip install -q -e ".[dev]"
 
 neo4j:
 	@mkdir -p .secrets && touch .secrets/no_key

@@ -78,8 +78,7 @@ To add a filterable attribute: add a `FieldSpec` to `domain/people/catalog.py` a
 
 ## Configuration
 
-Environment variables (prefix `PS_`, see `config.py`): `PS_EMBEDDER` (`openai` default:
-`text-embedding-3-small` through OpenRouter with the same key as the LLM parser; `fastembed` for a
-local CPU model, then set `PS_EMBED_MODEL=BAAI/bge-small-en-v1.5`; `wordllama` offline),
+Environment variables (prefix `PS_`, see `config.py`): `PS_EMBED_MODEL`
+(default `openai/text-embedding-3-small` through OpenRouter, with the same key as the LLM parser),
 `PS_EMBED_BASE_URL` / `PS_EMBED_API_KEY_FILE` (for example to use api.openai.com with an OpenAI key), `PS_LLM_MODEL`, `PS_LLM_PROVIDERS` (OpenRouter provider order,
 default `Cerebras,Groq`), `PS_LLM_DEADLINE_MS`, `PS_BACKENDS` (default `all`), `PS_NEO4J_URI`, ...
