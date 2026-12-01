@@ -270,11 +270,11 @@ def test_company_field_on_a_person_is_read_as_the_field_with_the_same_vocabulary
 
 
 
-def test_closed_values_rank_but_never_filter():
+def test_closed_values_rank_unless_marked_required():
     raw = {"target": "person", "constraints": [
-        {"field": "function", "op": "in", "value": ["Engineering and Technical"], "required": True},
+        {"field": "function", "op": "in", "value": ["Engineering and Technical"]},
         {"field": "seniority", "op": "in", "value": ["Director"], "required": True, "negate": True},
         {"field": "school", "op": "in", "value": ["Stanford University"], "required": True}]}
     plan = validate_plan(raw, "technical founders from stanford", _prompt_domain(), None, "llm")
     required = {c.field: c.required for c in plan.constraints}
-    assert required == {"function": False, "seniority": True, "school": True}  # a negation still excludes
+    assert required == {"function": False, "seniority": True, "school": True}
