@@ -168,3 +168,12 @@ def test_llm_plan_values_are_mapped_onto_closed_vocabularies():
     assert seniority.value == ["Director", "President/Vice President", "Vice President", "C-Level"]
     assert function.value == ["Sales"]
     assert any("wizard" in n for n in plan.notes)
+
+
+def test_role_search_stays_on_the_matched_employer():
+    from peoplesearch.domain.people.text_filters import scoped_text_filter
+
+    at_x = Constraint(field="employer", op=Op.IN, value=["X"], resolved=["1", "n:x"], temporal=Temporal.CURRENT)
+    assert scoped_text_filter("person", "current", [at_x]) == "company_key IN ('1', 'n:x')"
+    assert scoped_text_filter("person", "former", [at_x]) is None  # different job
+    assert scoped_text_filter("person", None, [at_x]) is None

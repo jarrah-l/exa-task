@@ -7,10 +7,11 @@ corpus, or new entity types, means writing a new domain package, not touching th
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable, Sequence
 
 from .catalog import FieldCatalog
 from .interfaces import GraphStore, QueryParser, Resolver, TextStore
+from .plan import Constraint
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,10 @@ class Domain:
     # Prompt material for the LLM parser: free-form guidance plus (query, plan-json) examples.
     llm_guidance: str = ""
     llm_examples: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    # Optional extra filter on the target's text collection, given the text temporal and the graph
+    # constraints, e.g. so "sales leaders at X" ranks people by their job *at X*, not a sales job
+    # elsewhere. Returns None when nothing applies.
+    scoped_text_filter: Callable[[str, str | None, Sequence[Constraint]], str | None] | None = None
 
     def entity(self, name: str | None) -> EntitySpec:
         return self.entities.get(name or self.default_target) or self.entities[self.default_target]
