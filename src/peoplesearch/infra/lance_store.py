@@ -1,0 +1,96 @@
+"""Hybrid (dense + BM25) text store on LanceDB.
+
+LanceDB is embedded: tables are files under ``index_dir`` and queries run in-process, so there is no
+network hop on the hot path. Each collection is a table of *chunks* with an ``entity_id`` column, so
+results can be restricted to a candidate set from the graph (``restrict_ids``) as a pre-filter.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Sequence
+
+import lancedb
+from lancedb.index import FTS
+from lancedb.rerankers import RRFReranker
+
+from peoplesearch.core.interfaces import Embedder, TextHit
+
+# Columns every collection has; anything else in a row is kept as metadata on hits.
+BASE_COLUMNS = {"chunk_id", "entity_id", "text", "vector"}
+
+
+def _sql_list(ids: Sequence[str]) -> str:
+    return ", ".join("'" + str(i).replace("'", "''") + "'" for i in ids)
+
+
+class LanceTextStore:
+    def __init__(self, index_dir: Path, embedder: Embedder):
+        index_dir.mkdir(parents=True, exist_ok=True)
+        self.db = lancedb.connect(str(index_dir))
+        self.embedder = embedder
+        self.reranker = RRFReranker()
+        self._tables: dict[str, Any] = {}
+
+    def _table(self, name: str):
+        if name not in self._tables:
+            self._tables[name] = self.db.open_table(name)
+        return self._tables[name]
+
+    # ------------------------------------------------------------------ write
+
+    def build_collection(self, name: str, rows: list[dict[str, Any]]) -> int:
+        """(Re)create a collection. Rows need chunk_id, entity_id, text; vectors are computed here.
+
+        All texts are embedded in one call (so the embedder can parallelise across the whole set) and
+        written in a single table create, which is much faster than many small appends.
+        """
+        vectors = self.embedder.embed_documents([r["text"] for r in rows])
+        for r, v in zip(rows, vectors):
+            r["vector"] = v
+        table = self.db.create_table(name, rows, mode="overwrite")
+        table.create_index("text", config=FTS(), replace=True)
+        table.create_scalar_index("entity_id", replace=True)
+        self._tables.pop(name, None)
+        return len(rows)
+
+    def has_collection(self, name: str) -> bool:
+        return name in self.db.table_names()
+
+    # ------------------------------------------------------------------ read
+
+    def fetch(self, collection: str, ids: Sequence[str]) -> list[TextHit]:
+        if not ids:
+            return []
+        rows = self._table(collection).search().where(f"entity_id IN ({_sql_list(ids)})").limit(len(ids) * 50).to_list()
+        return [self._hit(r, 0.0) for r in rows]
+
+    @staticmethod
+    def _hit(row: dict, score: float) -> TextHit:
+        meta = {k: v for k, v in row.items() if k not in BASE_COLUMNS and not k.startswith("_")}
+        return TextHit(row["entity_id"], row["chunk_id"], row["text"], score, meta)
+
+    def search(
+        self,
+        collection: str,
+        text: str,
+        limit: int,
+        restrict_ids: Sequence[str] | None = None,
+        where: str | None = None,
+    ) -> list[TextHit]:
+        filters = [where] if where else []
+        if restrict_ids is not None:
+            if not restrict_ids:
+                return []
+            filters.append(f"entity_id IN ({_sql_list(restrict_ids)})")
+        q = (
+            self._table(collection)
+            .search(query_type="hybrid")
+            .vector(self.embedder.embed_query(text))
+            .text(text)
+            .limit(limit)
+            .rerank(self.reranker)
+        )
+        if filters:
+            q = q.where(" AND ".join(f"({f})" for f in filters), prefilter=True)
+        return [self._hit(row, float(row["_relevance_score"])) for row in q.to_list()]

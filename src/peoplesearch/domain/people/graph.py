@@ -1,0 +1,338 @@
+"""Graph model for people and companies on Neo4j: schema, bulk load, and constraint → Cypher compilation.
+
+Schema
+    (:Person {id, name, headline, title, company, seniority, function, location, location_norm, prior})
+    (:Company {key, name, name_norm, aliases, industry, industry_norm, categories, employees, founded_year,
+               total_funding, revenue, is_public, location_norm, in_corpus, prior})
+    (:School {key, name})
+    (:Person)-[:WORKED_AT {title, title_norm, seniority, function, from_year, to_year, is_current, months}]->(:Company)
+    (:Person)-[:STUDIED_AT {degree, degree_norm, from_year, to_year}]->(:School)
+
+Job attributes (title, seniority, dates) live on the WORKED_AT relationship rather than on a separate
+Position node: queries always traverse person→company anyway, and it keeps "same job" constraints a
+single pattern. ``*_norm`` properties are pre-folded/padded strings so matching is a cheap CONTAINS.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any, Callable, Sequence
+
+from peoplesearch.core.interfaces import GraphHit
+from peoplesearch.core.plan import Constraint, Op, Temporal
+from peoplesearch.core.results import Evidence
+from peoplesearch.infra.neo4j_client import Neo4jClient
+
+from .catalog import COMPANY, EDU, JOB, PERSON, CATALOG
+from .ingest.records import Corpus
+from .normalize import fold, norm_company
+
+
+# --------------------------------------------------------------------------- compilation
+
+class _Params:
+    def __init__(self) -> None:
+        self.values: dict[str, Any] = {}
+
+    def __call__(self, value: Any) -> str:
+        name = f"p{len(self.values)}"
+        self.values[name] = value
+        return f"${name}"
+
+
+def _range(expr: str, value: list, P: _Params) -> str:
+    lo, hi = (value + [None, None])[:2]
+    parts = [f"{expr} IS NOT NULL"]
+    if lo is not None:
+        parts.append(f"{expr} >= {P(lo)}")
+    if hi is not None:
+        parts.append(f"{expr} <= {P(hi)}")
+    return " AND ".join(parts)
+
+
+def _terms(value) -> list[str]:
+    return [fold(v) for v in value if fold(v)]
+
+
+def _word_match(expr: str, value, P: _Params) -> str:
+    # Left-padded so 'engineer' matches 'engineering' but 'cto' does not match 'director'.
+    return f"any(t IN {P(_terms(value))} WHERE {expr} CONTAINS (' ' + t))"
+
+
+def _employer(c: Constraint, v: dict, P: _Params) -> str:
+    if c.resolved:
+        return f"{v['c']}.key IN {P(c.resolved)}"
+    names = [norm_company(x) for x in c.value]
+    return f"({v['c']}.name_norm IN {P(names)} OR any(a IN {v['c']}.aliases WHERE a IN {P(names)}))"
+
+
+def _industry(c: Constraint, v: dict, P: _Params) -> str:
+    terms = P(_terms(c.value))
+    node = v["c"]
+    return (f"(any(t IN {terms} WHERE {node}.industry_norm CONTAINS (' ' + t)) "
+            f"OR any(t IN {terms} WHERE any(k IN {node}.categories WHERE k CONTAINS t)))")
+
+
+# field -> condition builder. ``v`` maps role names (p, w, c, e, s) to Cypher variables in scope.
+CONDITIONS: dict[str, Callable[[Constraint, dict, _Params], str]] = {
+    "employer": _employer,
+    "company": _employer,
+    "title": lambda c, v, P: _word_match(f"{v['w']}.title_norm", c.value, P),
+    "seniority": lambda c, v, P: f"{v['w']}.seniority IN {P(list(c.value))}",
+    "function": lambda c, v, P: f"{v['w']}.function IN {P(list(c.value))}",
+    "employer_industry": _industry,
+    "industry": _industry,
+    "employer_size": lambda c, v, P: _range(f"{v['c']}.employees", c.value, P),
+    "headcount": lambda c, v, P: _range(f"{v['c']}.employees", c.value, P),
+    "founded_year": lambda c, v, P: _range(f"{v['c']}.founded_year", c.value, P),
+    "total_funding": lambda c, v, P: _range(f"{v['c']}.total_funding", c.value, P),
+    "revenue": lambda c, v, P: _range(f"{v['c']}.revenue", c.value, P),
+    "school": lambda c, v, P: (f"{v['s']}.key IN {P(c.resolved)}" if c.resolved
+                               else f"{v['s']}.key IN {P(_terms(c.value))}"),
+    "degree": lambda c, v, P: _word_match(f"{v['e']}.degree_norm", c.value, P),
+    "graduation_year": lambda c, v, P: _range(f"{v['e']}.to_year", c.value, P),
+    "location": lambda c, v, P: f"any(t IN {P(_terms(c.value))} WHERE {v['p']}.location_norm CONTAINS t)",
+    "company_location": lambda c, v, P: f"any(t IN {P(_terms(c.value))} WHERE {v['c']}.location_norm CONTAINS t)",
+}
+
+
+def _temporal(t: Temporal, v: dict) -> str | None:
+    w, p, c = v.get("w"), v.get("p"), v.get("c")
+    if not w or t is Temporal.ANY:
+        return None
+    if t is Temporal.CURRENT:
+        return f"{w}.is_current"
+    if t is Temporal.PAST:
+        return f"NOT {w}.is_current"
+    # FORMER: held it before and does not hold a current role at the same company now.
+    return f"NOT {w}.is_current AND NOT EXISTS {{ MATCH ({p})-[x:WORKED_AT]->({c}) WHERE x.is_current }}"
+
+
+def _scope_of(c: Constraint) -> str | None:
+    spec = CATALOG.get(c.field)
+    return spec.scope if spec else None
+
+
+@dataclass
+class _Group:
+    """Hard constraints that must hold on one related record (one job, one degree)."""
+
+    scope: str
+    temporal: Temporal
+    constraints: list[Constraint] = field(default_factory=list)
+
+
+def _group(constraints: list[Constraint]) -> list[_Group]:
+    """Group scoped hard constraints by (scope, temporal).
+
+    Heuristic: constraints with temporal ANY join an existing group of the same scope, preferring
+    the CURRENT one, so "engineers at Google (current)" constrains a single job instead of
+    "currently at Google, and an engineer somewhere at some point".
+    """
+    groups: list[_Group] = []
+    deferred: list[Constraint] = []
+    for c in constraints:
+        if c.temporal is Temporal.ANY:
+            deferred.append(c)
+            continue
+        g = next((g for g in groups if g.scope == _scope_of(c) and g.temporal == c.temporal), None)
+        if g is None:
+            g = _Group(_scope_of(c), c.temporal)
+            groups.append(g)
+        g.constraints.append(c)
+    for c in deferred:
+        same = [g for g in groups if g.scope == _scope_of(c)]
+        g = next((g for g in same if g.temporal is Temporal.CURRENT), same[0] if same else None)
+        if g is None:
+            g = _Group(_scope_of(c), Temporal.ANY)
+            groups.append(g)
+        g.constraints.append(c)
+    return groups
+
+
+_SCOPE_PATTERN = {
+    JOB: ("(p)-[{w}:WORKED_AT]->({c}:Company)", "w", "c"),
+    EDU: ("(p)-[{e}:STUDIED_AT]->({s}:School)", "e", "s"),
+}
+_SCOPE_EVIDENCE = {
+    JOB: "{{title: {w}.title, org: {c}.name, from: {w}.from_year, to: {w}.to_year, current: {w}.is_current}}",
+    EDU: "{{title: {e}.degree, org: {s}.name, from: {e}.from_year, to: {e}.to_year, current: false}}",
+}
+
+
+def _scope_vars(scope: str, i: int) -> dict[str, str]:
+    if scope == JOB:
+        return {"p": "p", "w": f"w{i}", "c": f"c{i}"}
+    return {"p": "p", "e": f"e{i}", "s": f"s{i}"}
+
+
+def _exists(scope: str | None, c: Constraint, P: _Params, i: int) -> str:
+    """``EXISTS { ... }`` for a single constraint (used for negations and soft constraints)."""
+    if scope is None:
+        return CONDITIONS[c.field](c, {"p": "p"}, P)
+    v = _scope_vars(scope, i)
+    pattern = _SCOPE_PATTERN[scope][0].format(**v)
+    conds = [x for x in (_temporal(c.temporal, v), CONDITIONS[c.field](c, v, P)) if x]
+    return f"EXISTS {{ MATCH {pattern} WHERE {' AND '.join(conds)} }}"
+
+
+def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple[str, dict, list[_Group]]:
+    P = _Params()
+    hard = [c for c in constraints if c.required and not c.negate]
+    person_conds = [CONDITIONS[c.field](c, {"p": "p"}, P) for c in hard if _scope_of(c) is None]
+    groups = _group([c for c in hard if _scope_of(c) is not None])
+
+    n = len(groups)
+    for c in (c for c in constraints if c.negate):
+        person_conds.append("NOT " + _exists(_scope_of(c), c.model_copy(update={"negate": False}), P, n))
+        n += 1
+    soft = []
+    for c in (c for c in constraints if not c.required and not c.negate):
+        soft.append(f"CASE WHEN {_exists(_scope_of(c), c, P, n)} THEN 1 ELSE 0 END")
+        n += 1
+
+    # Anchor the query on the most selective group (one naming specific entities), so Neo4j starts
+    # from an index seek on those companies/schools instead of scanning every person.
+    groups.sort(key=lambda g: not any(c.resolved for c in g.constraints))
+    lines: list[str] = []
+    carried: list[str] = []
+    for i, g in enumerate(groups):
+        v = _scope_vars(g.scope, i)
+        conds = [x for x in [_temporal(g.temporal, v)] + [CONDITIONS[c.field](c, v, P) for c in g.constraints] if x]
+        pattern = _SCOPE_PATTERN[g.scope][0].format(**v).replace("(p)", "(p:Person)" if i == 0 else "(p)")
+        lines.append(f"MATCH {pattern}" + (f" WHERE {' AND '.join(conds)}" if conds else ""))
+        ev = _SCOPE_EVIDENCE[g.scope].format(**v)
+        lines.append(f"WITH p{''.join(', ' + x for x in carried)}, collect(DISTINCT {ev})[..2] AS g{i}")
+        if i == 0 and person_conds:
+            lines.append("WHERE " + " AND ".join(person_conds))
+        carried.append(f"g{i}")
+    if not groups:
+        lines.append("MATCH (p:Person)" + (f" WHERE {' AND '.join(person_conds)}" if person_conds else ""))
+    lines.append(f"WITH p, [{', '.join(carried)}] AS groups, {' + '.join(soft) or '0'} AS soft")
+    lines.append(f"RETURN p.id AS id, p.prior AS prior, p.location AS location, groups, soft "
+                 f"ORDER BY soft DESC, prior DESC LIMIT {P(limit)}")
+    return "\n".join(lines), P.values, groups
+
+
+def compile_company_query(constraints: Sequence[Constraint], limit: int) -> tuple[str, dict]:
+    P = _Params()
+    v = {"c": "c"}
+    conds = ["c.in_corpus"]
+    soft = []
+    for c in constraints:
+        cond = CONDITIONS[c.field](c, v, P)
+        if not c.required:
+            soft.append(f"CASE WHEN {cond} THEN 1 ELSE 0 END")
+        else:
+            conds.append(f"NOT ({cond})" if c.negate else cond)
+    cypher = (f"MATCH (c:Company) WHERE {' AND '.join(conds)}\n"
+              f"WITH c, {' + '.join(soft) or '0'} AS soft\n"
+              "RETURN c.key AS id, c.prior AS prior, soft, c{.industry, .employees, .founded_year, "
+              ".total_funding, .revenue} AS facts\n"
+              f"ORDER BY soft DESC, prior DESC LIMIT {P(limit)}")
+    return cypher, P.values
+
+
+def _fmt_span(g: dict) -> str:
+    end = "present" if g.get("current") else (g.get("to") or "?")
+    return f"{g.get('from') or '?'}–{end}"
+
+
+def _money(x: float) -> str:
+    return f"${x / 1e9:.1f}B" if x >= 1e9 else f"${x / 1e6:.0f}M" if x >= 1e6 else f"${x:,.0f}"
+
+
+# --------------------------------------------------------------------------- store
+
+class PeopleGraph:
+    """``GraphStore`` for people and companies backed by Neo4j."""
+
+    def __init__(self, client: Neo4jClient):
+        self.db = client
+
+    # ---- read ----
+
+    def find(self, target: str, constraints: Sequence[Constraint], limit: int) -> list[GraphHit]:
+        if target == COMPANY:
+            return self._find_companies(constraints, limit)
+        cypher, params, groups = compile_person_query(constraints, limit)
+        hits = []
+        for row in self.db.read(cypher, **params):
+            ev = []
+            for g, matches in zip(groups, row["groups"]):
+                fields = ", ".join(sorted({c.field for c in g.constraints}))
+                for m in matches:
+                    ev.append(Evidence(kind="graph", field=fields,
+                                       text=f"{m['title'] or '?'} @ {m['org']} ({_fmt_span(m)})"))
+            if any(c.field == "location" and c.required for c in constraints):
+                ev.append(Evidence(kind="graph", field="location", text=f"Based in {row['location']}"))
+            hits.append(GraphHit(row["id"], ev, row["soft"], row["prior"] or 0.0))
+        return hits
+
+    def _find_companies(self, constraints: Sequence[Constraint], limit: int) -> list[GraphHit]:
+        cypher, params = compile_company_query(constraints, limit)
+        used = {c.field for c in constraints}
+        hits = []
+        for row in self.db.read(cypher, **params):
+            f = row["facts"]
+            facts = {
+                "industry": f.get("industry"),
+                "headcount": f.get("employees"),
+                "founded_year": f.get("founded_year"),
+                "total_funding": f.get("total_funding") and _money(f["total_funding"]),
+                "revenue": f.get("revenue") and _money(f["revenue"]),
+            }
+            ev = [Evidence(kind="graph", field=k, text=f"{k.replace('_', ' ')}: {v}")
+                  for k, v in facts.items() if k in used and v is not None]
+            hits.append(GraphHit(row["id"], ev, row["soft"], row["prior"] or 0.0))
+        return hits
+
+    def describe(self, target: str, ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        if not ids:
+            return {}
+        if target == COMPANY:
+            rows = self.db.read(
+                "MATCH (c:Company) WHERE c.key IN $ids RETURN c.key AS id, "
+                "c{.name, .industry, .size_range, .website, .hq} AS card", ids=list(ids))
+        else:
+            rows = self.db.read(
+                "MATCH (p:Person) WHERE p.id IN $ids RETURN p.id AS id, "
+                "p{.name, .headline, .title, .company, .location, .linkedin_url} AS card", ids=list(ids))
+        return {r["id"]: r["card"] for r in rows}
+
+    # ---- write ----
+
+    SCHEMA = [
+        "CREATE CONSTRAINT person_id IF NOT EXISTS FOR (p:Person) REQUIRE p.id IS UNIQUE",
+        "CREATE CONSTRAINT company_key IF NOT EXISTS FOR (c:Company) REQUIRE c.key IS UNIQUE",
+        "CREATE CONSTRAINT school_key IF NOT EXISTS FOR (s:School) REQUIRE s.key IS UNIQUE",
+        "CREATE INDEX company_name IF NOT EXISTS FOR (c:Company) ON (c.name_norm)",
+        "CREATE INDEX company_in_corpus IF NOT EXISTS FOR (c:Company) ON (c.in_corpus)",
+    ]
+
+    def load(self, corpus: Corpus) -> dict[str, int]:
+        self.db.run_autocommit("MATCH (n) CALL (n) { DETACH DELETE n } IN TRANSACTIONS OF 10000 ROWS")
+        for stmt in self.SCHEMA:
+            self.db.write(stmt)
+        companies = []
+        for c in corpus.companies.values():
+            row = {k: v for k, v in c.items() if not k.startswith("_")}
+            # Tie-break prior for companies: bigger (log headcount) first.
+            row["prior"] = round(math.log1p(c.get("employees") or 0) / math.log1p(100_000), 4)
+            companies.append(row)
+        counts = {
+            "people": self.db.write_batches("UNWIND $rows AS row CREATE (p:Person) SET p = row", corpus.people),
+            "companies": self.db.write_batches("UNWIND $rows AS row CREATE (c:Company) SET c = row", companies),
+            "schools": self.db.write_batches("UNWIND $rows AS row CREATE (s:School) SET s = row",
+                                             corpus.schools.values()),
+            "worked_at": self.db.write_batches(
+                "UNWIND $rows AS row MATCH (p:Person {id: row.person_id}) MATCH (c:Company {key: row.company_key}) "
+                "CREATE (p)-[w:WORKED_AT]->(c) SET w = row, w.person_id = null, w.company_key = null",
+                corpus.positions),
+            "studied_at": self.db.write_batches(
+                "UNWIND $rows AS row MATCH (p:Person {id: row.person_id}) MATCH (s:School {key: row.school_key}) "
+                "CREATE (p)-[e:STUDIED_AT]->(s) SET e = row, e.person_id = null, e.school_key = null",
+                corpus.education),
+        }
+        return counts

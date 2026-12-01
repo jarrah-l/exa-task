@@ -1,0 +1,63 @@
+"""Field catalog: the contract between a domain and the generic pipeline.
+
+Each ``FieldSpec`` says which backend evaluates a field and how it may be queried. The router reads only this; the LLM parser renders it into its prompt. Adding a
+new filterable attribute to the system is therefore one catalog entry plus its compiler clause.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+
+from .plan import Op
+
+
+class Backend(str, Enum):
+    GRAPH = "graph"  # structured filter evaluated by the graph store
+    TEXT = "text"  # folded into the semantic/lexical text query
+    EXPAND = "expand"  # resolved by text search over another collection, then rewritten to a graph field
+
+
+@dataclass(frozen=True)
+class Expansion:
+    """How an EXPAND field is executed: search ``collection``, then rewrite the constraint to
+    ``<field> IN <hits>``, where the field depends on the plan's target entity type
+    (e.g. similar companies become an *employer* filter for people, an *identity* filter for companies)."""
+
+    collection: str
+    rewrite_to: dict[str, str]  # target entity type -> graph field
+    top_n: int = 25
+
+
+@dataclass(frozen=True)
+class FieldSpec:
+    name: str
+    backend: Backend
+    description: str
+    ops: tuple[Op, ...]
+    targets: tuple[str, ...]  # entity types this field can constrain
+    # Fields sharing a scope must be satisfied by the *same* related record (e.g. title and employer
+    # must hold for the same job). None means the field sits directly on the target entity.
+    scope: str | None = None
+    temporal: bool = False  # whether Temporal applies
+    allowed_values: tuple[str, ...] | None = None  # closed vocabulary, if any
+    expansion: Expansion | None = None
+    example: str | None = None
+
+
+@dataclass
+class FieldCatalog:
+    fields: dict[str, FieldSpec] = field(default_factory=dict)
+
+    @classmethod
+    def of(cls, *specs: FieldSpec) -> "FieldCatalog":
+        return cls({s.name: s for s in specs})
+
+    def get(self, name: str) -> FieldSpec | None:
+        return self.fields.get(name)
+
+    def for_target(self, target: str) -> list[FieldSpec]:
+        return [f for f in self.fields.values() if target in f.targets]
+
+    def __iter__(self):
+        return iter(self.fields.values())

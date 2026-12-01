@@ -1,0 +1,50 @@
+"""Composition root: builds stores, domain, parsers and the pipeline from settings.
+
+This is the only module that knows which concrete implementations are in use.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from peoplesearch.config import Settings
+from peoplesearch.core.executor import Executor
+from peoplesearch.core.parsing import LLMParser, SpeculativeParser
+from peoplesearch.core.pipeline import SearchPipeline
+from peoplesearch.domain.people import build_domain
+from peoplesearch.infra.embedders import make_embedder
+from peoplesearch.infra.lance_store import LanceTextStore
+from peoplesearch.infra.neo4j_client import Neo4jClient
+
+log = logging.getLogger(__name__)
+
+
+def make_stores(settings: Settings) -> tuple[Neo4jClient, LanceTextStore]:
+    neo4j = Neo4jClient(settings.neo4j_uri, settings.neo4j_user, settings.neo4j_password)
+    embedder = make_embedder(settings.embedder, settings.embed_model)
+    return neo4j, LanceTextStore(settings.index_dir, embedder)
+
+
+def make_llm_parser(settings: Settings, domain) -> LLMParser | None:
+    key = settings.resolved_llm_key()
+    if not settings.llm_enabled or not key:
+        log.warning("LLM parser disabled (no API key found); using rule-based parsing only")
+        return None
+    from openai import AsyncOpenAI
+
+    client = AsyncOpenAI(base_url=settings.llm_base_url, api_key=key, timeout=5.0, max_retries=0)
+    extra: dict = {}
+    if "openrouter.ai" in settings.llm_base_url:
+        providers = [p.strip() for p in settings.llm_providers.split(",") if p.strip()]
+        if providers:
+            extra["provider"] = {"order": providers, "allow_fallbacks": True}
+        extra["reasoning"] = {"effort": "low"}  # reasoning models: keep thinking short, we need speed
+    return LLMParser(domain, client, settings.llm_model, extra_body=extra)
+
+
+def build_pipeline(settings: Settings) -> SearchPipeline:
+    neo4j, text = make_stores(settings)
+    domain = build_domain(neo4j, text, settings.index_dir)
+    parser = SpeculativeParser(domain.rule_parser, make_llm_parser(settings, domain), settings.llm_deadline_ms)
+    executor = Executor(domain, max_graph_candidates=settings.max_graph_candidates)
+    return SearchPipeline(domain, parser, executor)

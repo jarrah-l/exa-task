@@ -1,0 +1,38 @@
+# One-command stack: Neo4j (graph) + the API. LanceDB is embedded in the API process (files in ./var),
+# so it has no service of its own.
+services:
+  neo4j:
+    image: neo4j:5-community
+    environment:
+      NEO4J_AUTH: neo4j/peoplesearch
+      NEO4J_server_memory_heap_max__size: 2G
+      NEO4J_server_memory_pagecache_size: 1G
+    ports: ["7474:7474", "7687:7687"]
+    volumes: [neo4j-data:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p peoplesearch 'RETURN 1' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+
+  api:
+    build: .
+    depends_on:
+      neo4j: {condition: service_healthy}
+    environment:
+      PS_NEO4J_URI: bolt://neo4j:7687
+      PS_EMBEDDER: ${PS_EMBEDDER:-fastembed}
+      PS_LLM_API_KEY_FILE: /run/secrets/openrouter_key
+    secrets: [openrouter_key]
+    volumes:
+      - ./data:/app/data:ro
+      - ./var:/app/var
+    ports: ["8000:8000"]
+
+secrets:
+  openrouter_key:
+    # The key never enters the image or the repo; `make up` points this at a placeholder if missing.
+    file: ${OPENROUTER_KEY_FILE:-/Users/work_trial/query_router/open_router_key}
+
+volumes:
+  neo4j-data:

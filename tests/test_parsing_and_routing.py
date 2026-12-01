@@ -1,0 +1,141 @@
+"""Unit tests that need no databases: rule parser, LLM-output validation, routing, fusion, Cypher compilation."""
+
+import asyncio
+
+import pytest
+
+from peoplesearch.core.domain import Domain
+from peoplesearch.core.interfaces import GraphHit, TextHit
+from peoplesearch.core.parsing import SpeculativeParser, validate_plan
+from peoplesearch.core.plan import Constraint, Op, QueryPlan, Temporal
+from peoplesearch.core.ranking import fuse
+from peoplesearch.core.routing import route
+from peoplesearch.domain.people.catalog import CATALOG, ENTITIES
+from peoplesearch.domain.people.gazetteer import Gazetteer
+from peoplesearch.domain.people.graph import compile_person_query
+from peoplesearch.domain.people.rule_parser import RuleParser
+
+
+@pytest.fixture(scope="module")
+def parser() -> RuleParser:
+    gaz = Gazetteer(
+        companies={"google": [("1", 20)], "openai": [("2", 70)], "salesforce": [("3", 130)],
+                   "harness": [("4", 1)], "yahoo": [("5", 3)], "yandex": [("6", 1)]},
+        schools={"stanford": [("stanford university", 200)], "berkeley": [("uc berkeley", 300)]},
+        places={"san francisco", "berlin", "seattle"},
+        display={"1": "Google", "2": "OpenAI", "3": "Salesforce", "stanford university": "Stanford University"},
+    )
+    return RuleParser(gaz)
+
+
+def fields(plan: QueryPlan) -> dict[str, Constraint]:
+    return {c.field: c for c in plan.constraints}
+
+
+def test_employer_current(parser):
+    f = fields(parser.parse_sync("people that work at google"))
+    assert f["employer"].resolved == ["1"] and f["employer"].temporal is Temporal.CURRENT
+
+
+def test_former_employer_and_no_junk_text(parser):
+    plan = parser.parse_sync("people who worked at openai and have since left")
+    assert fields(plan)["employer"].temporal is Temporal.FORMER
+    assert plan.text_query is None
+
+
+def test_company_names_need_a_cue(parser):
+    # "harness" is a company in the gazetteer but here it is just a verb.
+    plan = parser.parse_sync("engineers who harness llms")
+    assert "employer" not in fields(plan)
+
+
+def test_employer_list_chain(parser):
+    f = fields(parser.parse_sync("google or yandex or yahoo engineers based in zurich"))
+    assert set(f["employer"].resolved) == {"1", "5", "6"}
+    assert f["location"].value == ["zurich"]  # unknown place after "based in" is still a location
+    assert "title" in f
+
+
+def test_roles_and_soft_seniority(parser):
+    plan = parser.parse_sync("senior backend engineers in Berlin")
+    f = fields(plan)
+    assert f["location"].value == ["berlin"]
+    assert "engineer" in f["title"].value
+    assert f["seniority"].required is False  # "senior" ranks, does not filter
+    assert "backend" in plan.text_query
+
+
+def test_function_and_leaders(parser):
+    f = fields(parser.parse_sync("sales leaders at salesforce"))
+    assert f["function"].value == ["Sales"] and "Director" in f["seniority"].value
+
+
+def test_school_needs_education_cue(parser):
+    assert "school" in fields(parser.parse_sync("engineers with a masters degree from stanford"))
+
+
+def test_company_target(parser):
+    plan = parser.parse_sync("email marketing companies similar to reply.io")
+    assert plan.target == "company"
+    sim = fields(plan)["similar_company"]
+    assert sim.required is False  # boosts company search rather than filtering it
+    assert parser.parse_sync("head of ai at companies similar to pitchbook").target == "person"
+
+
+def _domain() -> Domain:
+    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, rule_parser=None, resolver=None)
+
+
+def test_validate_plan_drops_invalid_llm_output():
+    raw = {"target": "person", "constraints": [
+        {"field": "employer", "op": "in", "value": "Google", "temporal": "current"},
+        {"field": "made_up", "op": "in", "value": ["x"]},
+        {"field": "employer_size", "op": "range", "value": {"min": 50, "max": 500}},
+    ], "text_query": "search"}
+    plan = validate_plan(raw, "q", _domain(), None, "llm")
+    f = fields(plan)
+    assert f["employer"].value == ["Google"] and f["employer_size"].value == [50.0, 500.0]
+    assert "made_up" not in f and plan.notes
+
+
+def test_routing_labels():
+    plan = QueryPlan(query="q", constraints=[
+        Constraint(field="employer", op=Op.IN, value=["Spotify"]),
+        Constraint(field="topic", op=Op.MATCH, value=["search"]),
+        Constraint(field="similar_company", op=Op.SIMILAR, value={"name": "X"}),
+    ])
+    ex = route(plan, CATALOG)
+    assert ex.route == "expand→graph→text" and ex.text_query == "search"
+
+
+def test_fusion_graph_filters_text_reorders():
+    graph = [GraphHit("a"), GraphHit("b"), GraphHit("c")]
+    text = [TextHit("c", "c1", "", 1.0), TextHit("x", "x1", "", 0.9)]  # x is not a graph candidate
+    ranked = [f.id for f in fuse(graph, text)]
+    assert ranked[0] == "c" and "x" not in ranked
+
+
+def test_cypher_same_job_and_former():
+    cs = [Constraint(field="employer", op=Op.IN, value=["OpenAI"], resolved=["2"], temporal=Temporal.FORMER),
+          Constraint(field="title", op=Op.MATCH, value=["engineer"], temporal=Temporal.ANY)]
+    cypher, params, groups = compile_person_query(cs, 10)
+    assert len(groups) == 1  # title joins the employer's job rather than any job
+    assert "NOT EXISTS" in cypher and ["2"] in params.values()
+
+
+def test_speculative_parser_falls_back_on_deadline():
+    class Slow:
+        name = "slow"
+
+        async def parse(self, q, target=None):
+            await asyncio.sleep(1)
+            return QueryPlan(query=q, parser="slow")
+
+    class Fast:
+        name = "fast"
+
+        async def parse(self, q, target=None):
+            return QueryPlan(query=q, parser="fast")
+
+    plan = asyncio.run(SpeculativeParser(Fast(), Slow(), deadline_ms=50).parse("q"))
+    assert plan.parser == "fast" and plan.notes
