@@ -2,9 +2,9 @@
 
 For each query that needs labels (synthetic queries with truth "llm_pending", and every sample query):
 
-  1. Criteria + triage (sample queries only; strong reasoning model, one call per query).
-     Turns the request into hard criteria and decides whether this corpus can satisfy them at all.
-     Everyone is in San Francisco, so e.g. "hedge fund in NYC" gets an empty answer set right away.
+  1. Criteria + triage, only for sample queries that don't already carry curated criteria with
+     solvable = true (strong reasoning model, one call per query). Turns the request into hard criteria
+     and decides whether this corpus can satisfy them at all.
   2. Pool. Synthetic queries carry an exact structured pool ("everyone currently at Notion");
      otherwise the pool is every person or every company.
   3. Screen (cheap model). Pools larger than --direct-max are screened 25 records per call with short
@@ -243,7 +243,8 @@ class Labeller:
 
     def label(self, q: dict) -> dict | None:
         """Returns {"relevant_ids", "answerable", "criteria", "pool_size", "screened_in"}, or None if incomplete."""
-        if q["source"] == "synthetic":
+        if q["source"] == "synthetic" or (q.get("solvable") and q.get("criteria")):
+            # Synthetic queries, and sample queries already curated as solvable, come with their criteria.
             criteria, answerable = q["criteria"], True
         else:
             t = self.triage(q)
