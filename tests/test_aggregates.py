@@ -11,7 +11,7 @@ from peoplesearch.domain.people.graph import compile_company_query
 from peoplesearch.domain.people.prompts import EXAMPLES, GUIDANCE
 from peoplesearch.domain.people.rule_parser import RuleParser
 
-PARSER = RuleParser(Gazetteer(companies={"google": [("1", 20)], "meta": [("7", 50)]}, schools={}, places=set(),
+PARSER = RuleParser(Gazetteer(companies={"google": [("1", 20)], "meta": [("7", 50)], "hired": [("9", 1)]}, schools={}, places=set(),
                               display={"1": "Google", "7": "Meta"}))
 
 
@@ -35,7 +35,8 @@ def test_rules_parse_top_n():
 
 def test_no_count_without_a_superlative():
     plan = PARSER.parse_sync("companies that hired people from google")
-    assert plan.constraints[0].field == "staff_past_employer" and plan.constraints[0].aggregate is None
+    [c] = plan.constraints  # "hired" is a company name in the data, but here it is the verb
+    assert c.field == "staff_past_employer" and c.resolved == ["1"] and c.aggregate is None
 
 
 def test_validation_keeps_aggregates_only_on_countable_fields():

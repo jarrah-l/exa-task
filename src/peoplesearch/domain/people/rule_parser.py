@@ -32,7 +32,7 @@ NOT_A_NAME = STOPWORDS | PEOPLE_NOUNS | COMPANY_TARGET_WORDS | frozenset(
     "work works working worked based currently employed current former senior head new top large major "
     "big small ai data search sales product marketing engineering design legal research finance tech "
     "technology software startup startups us usa".split()
-) | frozenset(SENIORITY_TERMS) | frozenset(ROLE_TERMS) | frozenset(FUNCTION_TERMS)
+) | frozenset(SENIORITY_TERMS) | frozenset(ROLE_TERMS) | frozenset(FUNCTION_TERMS) | HIRE_CUES
 FILLER = frozenset(
     "based working work works currently employed matching who that whose people co now since left "
     "former formerly previously ex no longer ever worked attended alumni grads graduates role roles".split()
