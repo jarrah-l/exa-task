@@ -31,9 +31,8 @@ async def search(
     q: str = Query(..., min_length=1, description="natural-language query"),
     k: int = Query(None, ge=1, le=200, description="number of results"),
     type: Literal["person", "company"] | None = Query(None, description="force the result type"),
-    relax: bool = Query(True, description="if hard filters match nothing, drop relaxable ones and return partial matches"),
 ) -> SearchResponse:
-    return await state["pipeline"].search(q, k or state["settings"].default_k, target=type, relax=relax)
+    return await state["pipeline"].search(q, k or state["settings"].default_k, target=type)
 
 
 @app.get("/health")

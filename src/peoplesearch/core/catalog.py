@@ -1,7 +1,6 @@
 """Field catalog: the contract between a domain and the generic pipeline.
 
-Each ``FieldSpec`` says which backend evaluates a field, how it may be queried, and how it behaves
-under relaxation. The router reads only this; the LLM parser renders it into its prompt. Adding a
+Each ``FieldSpec`` says which backend evaluates a field and how it may be queried. The router reads only this; the LLM parser renders it into its prompt. Adding a
 new filterable attribute to the system is therefore one catalog entry plus its compiler clause.
 """
 
@@ -42,9 +41,6 @@ class FieldSpec:
     scope: str | None = None
     temporal: bool = False  # whether Temporal applies
     allowed_values: tuple[str, ...] | None = None  # closed vocabulary, if any
-    # Relaxation priority when hard filters return nothing: lower numbers are dropped first;
-    # None means never drop (an answer without it would be wrong, not just broader).
-    relax_order: int | None = None
     expansion: Expansion | None = None
     example: str | None = None
 

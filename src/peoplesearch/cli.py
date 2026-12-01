@@ -12,6 +12,7 @@ from peoplesearch.config import get_settings
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("neo4j.notifications").setLevel(logging.ERROR)  # schema "already exists" chatter
     ap = argparse.ArgumentParser(prog="peoplesearch")
     sub = ap.add_subparsers(dest="cmd", required=True)
     ing = sub.add_parser("ingest", help="build the graph, text index and gazetteer from the data dir")

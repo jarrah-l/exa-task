@@ -1,4 +1,7 @@
-"""Executes an ``ExecutionPlan``: expansions, graph filtering (with relaxation), text search, fusion."""
+"""Executes an ``ExecutionPlan``: expansions, graph filtering, text search, fusion.
+
+Hard constraints are strict: if nothing satisfies them the result is empty, with a note.
+"""
 
 from __future__ import annotations
 
@@ -50,7 +53,7 @@ class Executor:
         self.max_graph_candidates = max_graph_candidates
         self.weights = weights
 
-    def run(self, ex: ExecutionPlan, k: int, relax: bool = True) -> ExecutionResult:
+    def run(self, ex: ExecutionPlan, k: int) -> ExecutionResult:
         timer = _Timer()
         notes = list(ex.notes)
         entity = self.domain.entity(ex.target)
@@ -59,13 +62,13 @@ class Executor:
             graph_constraints = list(ex.graph) + [self._expand(c, ex.target, notes) for c in ex.expansions]
 
         graph_hits: list[GraphHit] | None = None
-        partial = False
         # With only soft constraints the graph cannot filter, only boost; text then picks candidates.
         graph_filters = any(c.required for c in graph_constraints)
         if graph_constraints:
             with timer("graph"):
-                graph_hits, partial = self._graph_with_relaxation(ex.target, graph_constraints, notes, relax)
+                graph_hits = self.domain.graph.find(ex.target, graph_constraints, self.max_graph_candidates)
             if not graph_hits and graph_filters:
+                notes.append("No matches for the required constraints.")
                 return ExecutionResult([], notes, timer.timings)
         if not graph_filters and not ex.text_query and graph_constraints:
             graph_filters = True  # nothing else to rank by
@@ -85,7 +88,7 @@ class Executor:
         with timer("rank"):
             fused = fuse(graph_hits, text_hits, self.weights, graph_filters)[:k]
             cards = self.domain.graph.describe(ex.target, [f.id for f in fused])
-            results = [self._to_result(f, ex, cards.get(f.id, {}), partial) for f in fused]
+            results = [self._to_result(f, ex, cards.get(f.id, {})) for f in fused]
         return ExecutionResult(results, notes, timer.timings)
 
     # ------------------------------------------------------------------ stages
@@ -120,36 +123,10 @@ class Executor:
             raw=c.raw,
         )
 
-    def _graph_with_relaxation(
-        self, target: str, constraints: list[Constraint], notes: list[str], relax: bool = True
-    ) -> tuple[list[GraphHit], bool]:
-        """Run the graph query; if nothing matches, drop relaxable constraints one at a time.
-
-        Relaxation order comes from the catalog (``relax_order``), so the domain decides what is
-        "nice to have" (e.g. location) vs essential (e.g. employer).
-        """
-        active = list(constraints)
-        relaxed = False
-        while True:
-            hits = self.domain.graph.find(target, active, self.max_graph_candidates)
-            if hits or not any(c.required for c in active):
-                return hits, relaxed
-            candidates = [] if not relax else [
-                c for c in active
-                if c.required and (spec := self.catalog.get(c.field)) and spec.relax_order is not None
-            ]
-            if not candidates:
-                notes.append("No matches for the required constraints.")
-                return [], relaxed
-            drop = min(candidates, key=lambda c: self.catalog.get(c.field).relax_order)
-            active.remove(drop)
-            relaxed = True
-            notes.append(f"No exact matches; relaxed '{drop.describe()}'. Results are partial matches.")
-
     # ------------------------------------------------------------------ output
 
     @staticmethod
-    def _to_result(f, ex: ExecutionPlan, display: dict, partial: bool) -> Result:
+    def _to_result(f, ex: ExecutionPlan, display: dict) -> Result:
         evidence: list[Evidence] = list(f.graph.evidence) if f.graph else []
         for chunk in f.text[:2]:
             evidence.append(
@@ -163,7 +140,6 @@ class Executor:
             id=f.id,
             type=ex.target,
             score=round(f.score, 6),
-            partial=partial,
             display=display,
             evidence=evidence,
             score_breakdown={k: round(v, 6) for k, v in f.breakdown.items()},

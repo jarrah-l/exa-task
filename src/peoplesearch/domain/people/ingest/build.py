@@ -10,6 +10,7 @@ import hashlib
 import json
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from peoplesearch.infra.lance_store import LanceTextStore
@@ -43,18 +44,24 @@ def is_current(index_dir: Path, fingerprint: str, neo4j: Neo4jClient) -> bool:
 def run_ingest(data_dir: Path, index_dir: Path, neo4j: Neo4jClient, text: LanceTextStore, fingerprint: str) -> dict:
     t0 = time.perf_counter()
     corpus = load_corpus(data_dir)
+    log.info("corpus parsed in %.1fs", time.perf_counter() - t0)
     if not corpus.people:
         raise SystemExit(f"No people*.jsonl found in {data_dir} (or in a zip there)")
     log.info("loaded corpus: %d people, %d companies, %d positions", len(corpus.people),
              len(corpus.companies), len(corpus.positions))
 
-    stats: dict = {"graph": PeopleGraph(neo4j).load(corpus)}
-    log.info("graph loaded: %s", stats["graph"])
-    stats["text"] = {
-        PERSON_COLLECTION: text.build_collection(PERSON_COLLECTION, corpus.person_chunks),
-        COMPANY_COLLECTION: text.build_collection(COMPANY_COLLECTION, corpus.company_docs),
-    }
-    log.info("text indexed: %s", stats["text"])
+    # The graph load is mostly waiting on Neo4j and the text index is mostly CPU (embedding), so they
+    # overlap well: load the graph on a worker thread while embedding on this one.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        t_graph = time.perf_counter()
+        graph_job = pool.submit(PeopleGraph(neo4j).load, corpus)
+        stats: dict = {"text": {
+            PERSON_COLLECTION: text.build_collection(PERSON_COLLECTION, corpus.person_chunks),
+            COMPANY_COLLECTION: text.build_collection(COMPANY_COLLECTION, corpus.company_docs),
+        }}
+        log.info("text indexed in %.1fs: %s", time.perf_counter() - t_graph, stats["text"])
+        stats["graph"] = graph_job.result()
+        log.info("graph loaded: %s", stats["graph"])
     Gazetteer.build(corpus).save(index_dir / "gazetteer.json")
 
     stats["seconds"] = round(time.perf_counter() - t0, 1)

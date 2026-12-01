@@ -31,6 +31,6 @@ async def main():
         for x in r.results:
             d = x.display
             ev = " | ".join(e.text[:90] for e in x.evidence[:2])
-            print(f"   - [{x.type}{' partial' if x.partial else ''}] {d.get('name')} — {d.get('title') or d.get('industry')} @ {d.get('company') or ''} :: {ev}")
+            print(f"   - [{x.type}] {d.get('name')} — {d.get('title') or d.get('industry')} @ {d.get('company') or ''} :: {ev}")
 
 asyncio.run(main())

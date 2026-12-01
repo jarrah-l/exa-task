@@ -23,7 +23,10 @@ class FastEmbedEmbedder:
         self.dim = len(next(iter(self.model.embed(["probe"]))))
 
     def embed_documents(self, texts: Sequence[str]) -> np.ndarray:
-        return _normalise(np.stack(list(self.model.embed(list(texts), batch_size=64))))
+        # parallel=0: fastembed shards large inputs across one ONNX worker process per CPU core.
+        # Below a few thousand texts the process start-up costs more than it saves.
+        parallel = 0 if len(texts) > 2000 else None
+        return _normalise(np.stack(list(self.model.embed(list(texts), batch_size=256, parallel=parallel))))
 
     @lru_cache(maxsize=4096)
     def embed_query(self, text: str) -> np.ndarray:

@@ -8,7 +8,7 @@ results can be restricted to a candidate set from the graph (``restrict_ids``) a
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Sequence
 
 import lancedb
 from lancedb.index import FTS
@@ -39,18 +39,16 @@ class LanceTextStore:
 
     # ------------------------------------------------------------------ write
 
-    def build_collection(self, name: str, rows: Iterable[dict[str, Any]], batch: int = 2048) -> int:
-        """(Re)create a collection. Rows need chunk_id, entity_id, text; vectors are computed here."""
-        rows = list(rows)
-        for i in range(0, len(rows), batch):
-            part = rows[i : i + batch]
-            vectors = self.embedder.embed_documents([r["text"] for r in part])
-            for r, v in zip(part, vectors):
-                r["vector"] = v
-            if i == 0:
-                table = self.db.create_table(name, part, mode="overwrite")
-            else:
-                table.add(part)
+    def build_collection(self, name: str, rows: list[dict[str, Any]]) -> int:
+        """(Re)create a collection. Rows need chunk_id, entity_id, text; vectors are computed here.
+
+        All texts are embedded in one call (so the embedder can parallelise across the whole set) and
+        written in a single table create, which is much faster than many small appends.
+        """
+        vectors = self.embedder.embed_documents([r["text"] for r in rows])
+        for r, v in zip(rows, vectors):
+            r["vector"] = v
+        table = self.db.create_table(name, rows, mode="overwrite")
         table.create_index("text", config=FTS(), replace=True)
         table.create_scalar_index("entity_id", replace=True)
         self._tables.pop(name, None)

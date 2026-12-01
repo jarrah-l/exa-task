@@ -20,7 +20,6 @@ class Result(BaseModel):
     id: str
     type: str  # entity type of this result, e.g. "person" or "company"
     score: float
-    partial: bool = False  # True when produced after relaxing hard constraints
     display: dict[str, Any] = Field(default_factory=dict)
     evidence: list[Evidence] = Field(default_factory=list)
     score_breakdown: dict[str, float] = Field(default_factory=dict)
