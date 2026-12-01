@@ -116,3 +116,16 @@ Environment variables (prefix `PS_`, see `config.py`): `PS_EMBED_MODEL`
 (default `openai/text-embedding-3-small` through OpenRouter, with the same key as the LLM parser),
 `PS_EMBED_BASE_URL` / `PS_EMBED_API_KEY_FILE` (for example to use api.openai.com with an OpenAI key), `PS_LLM_MODEL`, `PS_LLM_PROVIDERS` (OpenRouter provider order,
 default `Cerebras,Groq`), `PS_LLM_DEADLINE_MS`, `PS_TAG_TAU` (0.6), `PS_VERIFY_ENABLED`, `PS_VERIFY_MODEL`, `PS_VERIFY_DEPTH`, `PS_VERIFY_WEIGHT`, `PS_TOTAL_DEADLINE_MS`, `PS_BACKENDS` (default `all`), `PS_NEO4J_URI`, ...
+
+### Alternate names
+
+The LLM parser lists well-known former and alternate names itself ("Meta" also searches "Facebook").
+For names a model can't know, such as local nicknames, recent renames or house abbreviations, put groups
+in `data/synonyms.json` (`PS_SYNONYMS_PATH`). The file is optional. Each group is a list of names, or
+an object limited to some fields:
+
+```json
+[["Facebook", "Meta"], {"fields": ["school", "staff_school"], "same": ["UC Berkeley", "Cal"]}]
+```
+
+A constraint naming one of these also matches the others, for any field, before names are resolved.
