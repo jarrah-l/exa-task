@@ -122,7 +122,8 @@ def score_rows(queries, run_lines: list[dict], ks: list[int], judgments) -> dict
 
 def summarise(queries, run_lines: list[dict], ks: list[int], judgments) -> dict:
     # Without any labels, judged@K only reflects how often a run returned nothing; leave it out.
-    metrics = ("P@{k}", "R@{k}", "judged@{k}") if judgments else ("P@{k}", "R@{k}")
+    # cappedR@K = hits / min(K, relevant): precision that isn't capped by truth sets smaller than K.
+    metrics = ("P@{k}", "R@{k}", "cappedR@{k}") + (("judged@{k}",) if judgments else ())
     by_id = {line["query_id"]: line for line in run_lines}
     groups = defaultdict(list)
     for q, set_name in queries:
@@ -233,7 +234,7 @@ def markdown(summary: dict, ks: list[int]) -> str:
         rows = {c: summary[c].get(group) for c in summary}
         sample = next(r for r in rows.values() if r)
         lines += [f"## {group} ({sample['queries']} queries)", ""]
-        cols = ["p50 ms", "p95 ms", "empty"] + [m for k in ks for m in (f"P@{k}", f"R@{k}")]
+        cols = ["p50 ms", "p95 ms", "empty"] + [m for k in ks for m in (f"P@{k}", f"R@{k}", f"P@min({k},n)")]
         if any("correctly_empty" in r for r in rows.values() if r):
             cols.append("correctly empty")
         if any(f"judged@{ks[0]}" in r for r in rows.values() if r):
@@ -243,7 +244,7 @@ def markdown(summary: dict, ks: list[int]) -> str:
             if not r:
                 continue
             cells = [fmt(r["p50_ms"]), fmt(r["p95_ms"]), fmt(r["empty"], pct=True)]
-            cells += [fmt(r.get(m)) for k in ks for m in (f"P@{k}", f"R@{k}")]
+            cells += [fmt(r.get(m)) for k in ks for m in (f"P@{k}", f"R@{k}", f"cappedR@{k}")]
             if "correctly empty" in cols:
                 cells.append(fmt(r.get("correctly_empty"), pct=True))
             if f"judged@{ks[0]}" in cols:
