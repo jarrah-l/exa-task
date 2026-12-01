@@ -16,6 +16,11 @@ def _normalise(v: np.ndarray) -> np.ndarray:
     return v / np.clip(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12, None)
 
 
+def _query_key(text: str) -> str:
+    # Case and spacing barely move an embedding, so "Sales Leaders" reuses "sales leaders".
+    return " ".join(text.lower().split())
+
+
 class FastEmbedEmbedder:
     """Local ONNX model (default BAAI/bge-small-en-v1.5): ~10–30 ms per query on a laptop CPU, no network."""
 
@@ -102,11 +107,13 @@ class OpenAIEmbedder:
             return future.result()
         except Exception:
             with self._lock:  # don't memoise failures
-                if self._queries.get(text) is future:
-                    del self._queries[text]
+                key = _query_key(text)
+                if self._queries.get(key) is future:
+                    del self._queries[key]
             raise
 
     def _query_future(self, text: str) -> Future:
+        text = _query_key(text)
         with self._lock:
             future = self._queries.get(text)
             if future is None:
