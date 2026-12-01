@@ -12,6 +12,21 @@ from enum import Enum
 from .plan import Op
 
 
+class FieldKind(str, Enum):
+    """What kind of values a field holds, which decides how a query concept is resolved against the data.
+
+    Resolution is chosen by kind, never by field name, so a new field needs a catalog entry, not code.
+    """
+
+    ENTITY = "entity"  # named things with ids (companies, schools): gazetteer lookup
+    CLOSED = "closed"  # a small closed set (<= ~50 values): the LLM picks from values derived from the data
+    TAGS = "tags"  # a large open vocabulary of short labels: nearest neighbour over value embeddings
+    TEXT = "text"  # free text: semantic + lexical search
+    NUMBER = "number"  # numeric or year ranges
+    PLACE = "place"  # locations
+    EXEMPLAR = "exemplar"  # "like X": expanded by searching another collection
+
+
 class Backend(str, Enum):
     GRAPH = "graph"  # structured filter evaluated by the graph store
     TEXT = "text"  # folded into the semantic/lexical text query
@@ -46,6 +61,9 @@ class FieldSpec:
     value_aliases: dict[str, tuple[str, ...]] = field(default_factory=dict)
     expansion: Expansion | None = None
     example: str | None = None
+    kind: FieldKind = FieldKind.TEXT
+    # For TAGS fields: the name of the value vocabulary (built at ingest) concepts are resolved against.
+    vocab: str | None = None
 
 
 @dataclass
