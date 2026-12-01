@@ -7,9 +7,11 @@ answer-synthesis (RAG) stage needs: it can consume a response and cite the evide
 from __future__ import annotations
 
 import time
+from contextlib import nullcontext
 
 from starlette.concurrency import run_in_threadpool
 
+from . import trace
 from .backends import Backends
 from .domain import Domain
 from .executor import Executor
@@ -29,15 +31,25 @@ class SearchPipeline:
         self.backends = backends  # default for requests that don't choose their own
 
     async def search(
-        self, query: str, k: int = 25, target: str | None = None, backends: Backends | None = None
+        self, query: str, k: int = 25, target: str | None = None, backends: Backends | None = None,
+        debug: bool = False,
     ) -> SearchResponse:
-        backends = backends or self.backends
+        """Run a search. ``debug=True`` also returns a trace of every intermediate step."""
+        with trace.tracing() if debug else nullcontext() as collected:
+            response = await self._search(query, k, target, backends or self.backends)
+        if collected is not None:
+            response.trace = collected.events
+        return response
+
+    async def _search(self, query: str, k: int, target: str | None, backends: Backends) -> SearchResponse:
         t0 = time.perf_counter()
         plan = await self.parser.parse(query, target)
         t_parse = time.perf_counter()
         plan = self.domain.resolver.resolve(plan)
+        trace.record("resolve", plan=plan.model_dump(mode="json"))
         ex = route(plan, self.domain.catalog, backends)
         ex.notes.extend(self._coverage_notes(plan))
+        trace.record("route", route=ex.route, execution_plan=ex.to_dict())
         # Store clients are synchronous; keep them off the event loop.
         out = await run_in_threadpool(self.executor.run, ex, k)
         timings = {

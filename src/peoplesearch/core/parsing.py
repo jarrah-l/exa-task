@@ -10,9 +10,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from collections import OrderedDict
 from typing import Any, Callable
 
+from . import trace
 from .catalog import FieldCatalog, FieldSpec
 from .domain import Domain
 from .interfaces import QueryParser
@@ -177,18 +179,30 @@ class SpeculativeParser:
 
     async def parse(self, query: str, target: str | None = None) -> QueryPlan:
         if self.slow is None:
-            return await self.fast.parse(query, target)
+            plan = await self.fast.parse(query, target)
+            trace.record("parse.rules", plan=plan.model_dump(mode="json"))
+            trace.record("parse.llm", status="disabled")
+            return plan
+        t0 = time.perf_counter()
         slow_task = asyncio.create_task(self.slow.parse(query, target))
         fast_plan = await self.fast.parse(query, target)
+        trace.record("parse.rules", plan=fast_plan.model_dump(mode="json"),
+                     ms=round((time.perf_counter() - t0) * 1000, 1))
         if self.on_fast_plan:
             self.on_fast_plan(fast_plan)
         done, _ = await asyncio.wait({slow_task}, timeout=self.deadline)
+        llm_ms = round((time.perf_counter() - t0) * 1000, 1)
         if slow_task in done and slow_task.exception() is None:
-            return slow_task.result()
+            plan = slow_task.result()
+            trace.record("parse.llm", status="used", plan=plan.model_dump(mode="json"), ms=llm_ms)
+            return plan
         if slow_task in done:
             log.warning("LLM parse failed: %s", slow_task.exception())
+            trace.record("parse.llm", status="failed", error=repr(slow_task.exception()), ms=llm_ms)
             fast_plan.notes.append("LLM parser failed; used rule-based plan")
         else:
+            trace.record("parse.llm", status="missed deadline", ms=llm_ms,
+                         hint="still running in the background; repeat the query to get its (cached) plan")
             self._background.add(slow_task)
             slow_task.add_done_callback(self._background.discard)
             slow_task.add_done_callback(lambda t: t.cancelled() or t.exception())  # silence warnings

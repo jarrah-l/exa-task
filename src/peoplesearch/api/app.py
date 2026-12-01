@@ -1,11 +1,16 @@
-"""HTTP API: ``GET /search?q=...`` returns a ranked list of people or companies with evidence."""
+"""HTTP API: ``GET /search?q=...`` returns a ranked list of people or companies with evidence.
+
+``GET /`` serves a single-page debugging UI over the same endpoint (``static/debug.html``).
+"""
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
 
 from peoplesearch.app import build_pipeline
 from peoplesearch.config import get_settings
@@ -35,14 +40,21 @@ async def search(
     backends: str | None = Query(
         None, description="comma-separated subset of vector,lexical,graph to use (default: server setting)"
     ),
+    debug: bool = Query(False, description="also return a trace of every intermediate step"),
 ) -> SearchResponse:
     try:
         chosen = Backends.parse(backends) if backends is not None else None
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
-    return await state["pipeline"].search(q, k or state["settings"].default_k, target=type, backends=chosen)
+    return await state["pipeline"].search(q, k or state["settings"].default_k, target=type, backends=chosen,
+                                           debug=debug)
 
 
 @app.get("/health")
 async def health() -> dict:
     return {"ok": "pipeline" in state}
+
+
+@app.get("/", include_in_schema=False)
+async def debug_ui() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "static" / "debug.html")

@@ -19,6 +19,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
 
+from peoplesearch.core import trace
 from peoplesearch.core.interfaces import GraphHit
 from peoplesearch.core.plan import Constraint, Op, Temporal
 from peoplesearch.core.results import Evidence
@@ -279,6 +280,7 @@ class PeopleGraph:
         if target == COMPANY:
             return self._find_companies(constraints, limit)
         cypher, params, groups = compile_person_query(constraints, limit)
+        trace.record("graph.cypher", cypher=cypher, params=_brief(params))
         hits = []
         for row in self.db.read(cypher, **params):
             ev = []
@@ -294,6 +296,7 @@ class PeopleGraph:
 
     def _find_companies(self, constraints: Sequence[Constraint], limit: int) -> list[GraphHit]:
         cypher, params = compile_company_query(constraints, limit)
+        trace.record("graph.cypher", cypher=cypher, params=_brief(params))
         used = {c.field for c in constraints}
         hits = []
         for row in self.db.read(cypher, **params):
@@ -358,3 +361,9 @@ class PeopleGraph:
                 corpus.education),
         }
         return counts
+
+
+def _brief(params: dict[str, Any]) -> dict[str, Any]:
+    """Query parameters for a debug trace, with long id lists cut short."""
+    return {k: v[:20] + [f"... {len(v) - 20} more"] if isinstance(v, list) and len(v) > 20 else v
+            for k, v in params.items()}

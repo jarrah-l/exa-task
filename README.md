@@ -30,6 +30,7 @@ Local dev (API outside Docker, usually faster on a Mac): `make install && make d
 | `k` | number of results (default 25) |
 | `type` | `person` or `company`; inferred from the query if omitted |
 | `backends` | comma-separated subset of `vector,lexical,graph` to use (default: all, or `PS_BACKENDS`) |
+| `debug` | `true` adds a `trace` of every intermediate step (see below); off by default |
 
 With the graph off, its filters become text hints (numeric ranges and negations are dropped);
 with vector and lexical both off, only graph constraints run. `notes` says what was degraded.
@@ -37,6 +38,20 @@ with vector and lexical both off, only graph constraints run. `notes` says what 
 
 The response contains `results` (each with `id`, `type`, `score`, `display`, `evidence`,
 `score_breakdown`) plus the parsed `plan`, the `route` taken, `notes`, and `timings_ms`.
+
+### Debugging UI
+
+Open <http://localhost:8000/> for a single-page UI over `/search?debug=true`. It shows the rule and
+LLM parsers' plans side by side, the resolved plan, routing, expansions, the Cypher sent to Neo4j,
+each retrieval list before fusion (graph, vector, lexical and LanceDB's hybrid RRF), the fused
+ranking with its score breakdown and source ranks, and the final results with evidence. Hovering a
+row highlights that entity in every list. The query and settings live in the URL, so a view can be
+shared or reloaded.
+
+The trace is a list of `{stage, at_ms, ...}` events (`parse.rules`, `parse.llm`, `resolve`, `route`,
+`expand`, `graph.cypher`, `graph`, `text`, `fuse`, `names`) recorded through `core/trace.py`.
+Recording is a no-op unless `debug=true`. In debug mode each hybrid text search is re-run as
+vector-only and lexical-only to expose both halves; that extra time is reported as `debug_extra_ms`.
 
 ## How a query flows
 
