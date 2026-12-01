@@ -25,6 +25,9 @@ Work through these steps.
                  and the values it needs can occur in this data.
    value_absent  the field exists, but the value needed can't occur here (for example a place, or a
                  range, that the profile shows the field never takes).
+                 Check the field the constraint really applies to: an employer in someone's work
+                 history is described by that history's fields, which can differ from the
+                 dataset's own records of the same kind.
    field_absent  nothing in the records can show it (for example news, current hiring, customers or
                  web mentions, if the profile has no field for them).
 3. Choose an action.
