@@ -23,7 +23,7 @@ for f in data/*.zip data/*.jsonl; do [ -e "$f" ] && found=1; done
 [ -n "$found" ] || { echo "Put 5k_connected.zip in ./data first"; exit 1; }
 mkdir -p var
 docker compose up -d --build
-echo "Waiting for the API (first run builds the indexes and downloads the embedding model)..."
+echo "Waiting for the API (first run embeds the corpus and builds the indexes)..."
 # Show the latest progress line from the API container while waiting.
 last=""
 until curl -sf localhost:8000/health >/dev/null; do

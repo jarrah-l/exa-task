@@ -24,7 +24,8 @@ services:
       neo4j: {condition: service_healthy}
     environment:
       PS_NEO4J_URI: bolt://neo4j:7687
-      PS_EMBEDDER: ${PS_EMBEDDER:-fastembed}
+      PS_EMBEDDER: ${PS_EMBEDDER:-openai}
+      PS_EMBED_MODEL: ${PS_EMBED_MODEL:-openai/text-embedding-3-small}
       PS_LLM_API_KEY_FILE: /run/secrets/openrouter_key
     secrets: [openrouter_key]
     volumes:

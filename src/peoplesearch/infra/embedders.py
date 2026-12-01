@@ -58,31 +58,50 @@ class WordLlamaEmbedder:
 
 
 class OpenAIEmbedder:
-    """Any OpenAI-compatible embeddings endpoint. Adds a network round trip per query."""
+    """Any OpenAI-compatible embeddings endpoint (OpenAI itself, or OpenRouter's ``openai/...`` models).
 
-    def __init__(self, client, model: str = "text-embedding-3-small"):
-        self.client = client
+    Ingest sends request batches concurrently, so 5k profiles take seconds rather than minutes of local
+    CPU. Queries cost one network round trip (~100-300 ms), which the pipeline overlaps with parsing.
+    """
+
+    def __init__(self, model: str, base_url: str, api_key: str, concurrency: int = 8, request_batch: int = 256):
+        from openai import OpenAI
+
+        self.client = OpenAI(base_url=base_url, api_key=api_key, timeout=30.0, max_retries=3)
         self.model = model
         self.name = f"openai-{model}"
+        self.concurrency = max(1, concurrency)
+        self.request_batch = request_batch
         self.dim = len(self.embed_query("probe"))
 
+    def _create(self, texts: list[str]) -> list[list[float]]:
+        # The API rejects empty strings, so give them a single space (they embed to "nothing" anyway).
+        resp = self.client.embeddings.create(model=self.model, input=[t if t.strip() else " " for t in texts])
+        return [d.embedding for d in sorted(resp.data, key=lambda d: d.index)]
+
     def embed_documents(self, texts: Sequence[str]) -> np.ndarray:
-        out = []
-        for i in range(0, len(texts), 512):
-            resp = self.client.embeddings.create(model=self.model, input=list(texts[i : i + 512]))
-            out.extend(d.embedding for d in resp.data)
+        from concurrent.futures import ThreadPoolExecutor
+
+        batches = [list(texts[i : i + self.request_batch]) for i in range(0, len(texts), self.request_batch)]
+        with ThreadPoolExecutor(self.concurrency) as pool:
+            out = [v for batch in pool.map(self._create, batches) for v in batch]
         return _normalise(np.array(out))
 
     @lru_cache(maxsize=4096)
     def embed_query(self, text: str) -> np.ndarray:
-        return _normalise(np.array(self.client.embeddings.create(model=self.model, input=[text]).data[0].embedding))
+        return _normalise(np.array(self._create([text])[0]))
 
 
-def make_embedder(kind: str, model: str, openai_client=None, workers: int = 1, batch_size: int = 32):
+def make_embedder(settings) -> "FastEmbedEmbedder | WordLlamaEmbedder | OpenAIEmbedder":
+    kind = settings.embedder
     if kind == "fastembed":
-        return FastEmbedEmbedder(model, workers, batch_size)
+        return FastEmbedEmbedder(settings.embed_model, settings.embed_workers, settings.embed_batch_size)
     if kind == "wordllama":
         return WordLlamaEmbedder()
     if kind == "openai":
-        return OpenAIEmbedder(openai_client, model)
+        key = settings.resolved_embed_key()
+        if not key:
+            raise RuntimeError("PS_EMBEDDER=openai needs an API key (PS_EMBED_API_KEY_FILE or the LLM key)")
+        return OpenAIEmbedder(settings.embed_model, settings.resolved_embed_base_url(), key,
+                              settings.embed_concurrency, settings.embed_request_batch)
     raise ValueError(f"unknown embedder {kind!r}")
