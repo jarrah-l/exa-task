@@ -60,7 +60,7 @@ def test_fallback_on_empty_query(parser):
 
 
 def _domain() -> Domain:
-    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, rule_parser=None, resolver=None)
+    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, fallback_parser=None, resolver=None)
 
 
 def test_validate_plan_drops_invalid_llm_output():
@@ -155,7 +155,7 @@ def test_closed_values_come_from_field_stats_when_present():
 def _prompt_domain(**kw) -> Domain:
     from peoplesearch.domain.people.prompts import EXAMPLES, GUIDANCE
 
-    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, rule_parser=None, resolver=None,
+    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, fallback_parser=None, resolver=None,
                   llm_guidance=GUIDANCE, llm_examples=EXAMPLES, **kw)
 
 
@@ -166,7 +166,7 @@ def test_prompt_groups_fields_by_kind_with_per_kind_instructions():
     for kind in ("ENTITY", "CLOSED", "TAGS", "TEXT", "NUMBER", "PLACE", "EXEMPLAR"):
         assert f"\n{kind} fields." in prompt
     assert "spelling out abbreviations" in prompt and "soft ranges" in prompt
-    assert len(prompt) < 7000 and prompt.count("\nQuery:") <= 3
+    assert len(prompt) < 7000 and prompt.count("\nQuery:") <= 4
 
 
 def test_prompt_uses_field_stats_and_has_no_vocabulary_patches():

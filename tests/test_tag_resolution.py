@@ -123,6 +123,6 @@ def test_pipeline_runs_tag_resolution(tmp_path):
             return plan
 
     domain = Domain(name="d", catalog=CATALOG, entities={}, default_target="person", graph=None, text=None,
-                    rule_parser=None, resolver=Res())
+                    fallback_parser=None, resolver=Res())
     resp = asyncio.run(SearchPipeline(domain, Parser(), Exec(), tags=resolver).search("q"))
     assert resp.plan.constraints[0].resolved == ["pizza", "robotics"] and len(embed.calls) == 1

@@ -5,6 +5,7 @@ Query understanding no longer uses any of it: the LLM parser reads values from t
 
 from __future__ import annotations
 
+
 # Seniority levels, in the source data's own vocabulary (``management_level``), most senior first.
 SENIORITY_LEVELS = (
     "C-Level", "President/Vice President", "Vice President", "Founder", "Owner", "Partner", "Head", "Director",

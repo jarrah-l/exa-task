@@ -67,7 +67,7 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
         if text_query:
             domain.text.prefetch([text_query])
 
-    parser = SpeculativeParser(domain.rule_parser, make_llm_parser(settings, domain), settings.llm_deadline_ms,
+    parser = SpeculativeParser(domain.fallback_parser, make_llm_parser(settings, domain), settings.llm_deadline_ms,
                                on_fast_plan=warm_text_query)
     executor = Executor(domain, max_graph_candidates=settings.max_graph_candidates)
     tags = TagResolver(domain.catalog, domain.vocabs, domain.text.embed_queries, settings.tag_tau, settings.tag_limit)

@@ -37,7 +37,7 @@ class Domain:
     default_target: str
     graph: GraphStore
     text: TextStore
-    rule_parser: QueryParser
+    fallback_parser: QueryParser
     resolver: Resolver
     # Prompt material for the LLM parser: free-form guidance plus (query, plan-json) examples.
     llm_guidance: str = ""

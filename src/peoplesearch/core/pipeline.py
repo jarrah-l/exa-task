@@ -71,6 +71,8 @@ class SearchPipeline:
             use_verifier = False
         depth = self.verifier.depth if use_verifier else 0
         # Store clients are synchronous; keep them off the event loop.
+        if plan.limit:  # "top 5 ...": the query's own count wins over a larger default k
+            k = min(k, plan.limit)
         retrieval = await run_in_threadpool(self.executor.retrieve, ex, k, depth)
         t_verify = 0.0
         if use_verifier and retrieval.fused and needs_verification(ex, self.domain.catalog):

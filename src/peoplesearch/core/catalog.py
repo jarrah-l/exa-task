@@ -62,6 +62,12 @@ class FieldSpec:
     # For TAGS fields: the name of the value vocabulary (built at ingest) concepts are resolved against.
     vocab: str | None = None
 
+    @property
+    def countable(self) -> bool:
+        """A field on related records (any scope) can be counted: "how many of the entity's related
+        records satisfy it" is always defined, so Aggregate.COUNT needs no per-field opt-in."""
+        return self.scope is not None
+
 
 @dataclass
 class FieldCatalog:

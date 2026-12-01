@@ -145,7 +145,7 @@ class Resolver:
 def make_pipeline(scorer, field_name="seniority", **kwargs):
     graph = Graph()
     domain = Domain(name="t", catalog=CATALOG, entities={"person": EntitySpec("person", "people", "people")},
-                    default_target="person", graph=graph, text=None, rule_parser=None, resolver=Resolver())
+                    default_target="person", graph=graph, text=None, fallback_parser=None, resolver=Resolver())
     pipeline = SearchPipeline(domain, Parser(field_name), Executor(domain),
                               verifier=Verifier(scorer, depth=6, weight=1.0), **kwargs)
     return pipeline, graph

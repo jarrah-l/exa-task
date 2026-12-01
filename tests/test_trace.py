@@ -68,8 +68,8 @@ def pipeline(tmp_path_factory) -> SearchPipeline:
     ])
     gaz = Gazetteer(companies={"google": [("1", 20)]}, schools={}, places={"berlin"}, display={"1": "Google"})
     domain = Domain(name="people", catalog=CATALOG, entities=ENTITIES, default_target=PERSON, graph=StubGraph(),
-                    text=text, rule_parser=FallbackParser(gaz), resolver=PeopleResolver(gaz))
-    parser = SpeculativeParser(domain.rule_parser, NoLLM(), deadline_ms=20)
+                    text=text, fallback_parser=FallbackParser(gaz), resolver=PeopleResolver(gaz))
+    parser = SpeculativeParser(domain.fallback_parser, NoLLM(), deadline_ms=20)
     return SearchPipeline(domain, parser, Executor(domain))
 
 

@@ -9,7 +9,7 @@ GUIDANCE = """\
 Notes:
 - employer/company/school values are names as a user would write them ("Google", "Stanford University").
 - title is the role as the user phrased it, one short phrase, matched semantically; seniority and function refine it.
-- Companies described by their people use staff_past_employer, staff_school or founder_school.
+- Companies described by their people use staff_past_employer, staff_school or founder_school; "hired from X" describes their staff.
 - "companies like X" is similar_company with X's name and a short description of what X does."""
 
 EXAMPLES: list[tuple[str, dict]] = [
@@ -29,8 +29,9 @@ EXAMPLES: list[tuple[str, dict]] = [
         "target": "person",
         "constraints": [
             {"field": "employer", "op": "in", "value": ["OpenAI"], "temporal": "former", "required": True},
+            {"field": "years_experience", "op": "range", "value": [10, None], "required": False},
         ],
-        "text_query": "experienced",
+        "text_query": None,
     }),
     ("ai startups with under 50 people", {
         "target": "company",
@@ -39,5 +40,13 @@ EXAMPLES: list[tuple[str, dict]] = [
             {"field": "headcount", "op": "range", "value": [None, 50], "required": True},
         ],
         "text_query": None,
+    }),
+    ("top 10 companies that hired the most people from Google", {
+        "target": "company",
+        "constraints": [
+            {"field": "staff_past_employer", "op": "in", "value": ["Google"], "required": True, "aggregate": "count"},
+        ],
+        "text_query": None,
+        "limit": 10,
     }),
 ]

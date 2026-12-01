@@ -30,7 +30,7 @@ def build_domain(neo4j: Neo4jClient, text: TextStore, index_dir: Path) -> Domain
         default_target=PERSON,
         graph=PeopleGraph(neo4j),
         text=text,
-        rule_parser=FallbackParser(gaz),
+        fallback_parser=FallbackParser(gaz),
         resolver=PeopleResolver(gaz),
         llm_guidance=GUIDANCE,
         llm_examples=EXAMPLES,
