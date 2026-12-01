@@ -11,7 +11,7 @@ import asyncio
 import json
 import logging
 from collections import OrderedDict
-from typing import Any
+from typing import Any, Callable
 
 from .catalog import FieldCatalog
 from .domain import Domain
@@ -148,10 +148,14 @@ class SpeculativeParser:
 
     name = "speculative"
 
-    def __init__(self, fast: QueryParser, slow: QueryParser | None, deadline_ms: int):
+    def __init__(self, fast: QueryParser, slow: QueryParser | None, deadline_ms: int,
+                 on_fast_plan: Callable[[QueryPlan], None] | None = None):
         self.fast = fast
         self.slow = slow
         self.deadline = deadline_ms / 1000
+        # Called with the rule plan while the LLM is still thinking, e.g. to start embedding its text
+        # query. The LLM plan usually asks for the same text, so its search then finds it ready.
+        self.on_fast_plan = on_fast_plan
         self._background: set[asyncio.Task] = set()
 
     async def parse(self, query: str, target: str | None = None) -> QueryPlan:
@@ -159,6 +163,8 @@ class SpeculativeParser:
             return await self.fast.parse(query, target)
         slow_task = asyncio.create_task(self.slow.parse(query, target))
         fast_plan = await self.fast.parse(query, target)
+        if self.on_fast_plan:
+            self.on_fast_plan(fast_plan)
         done, _ = await asyncio.wait({slow_task}, timeout=self.deadline)
         if slow_task in done and slow_task.exception() is None:
             return slow_task.result()
