@@ -8,13 +8,14 @@ Run everything from this directory. It needs Python 3.10+ and uses only the stan
 
 - **A result is one entity ID.** For a people query that's a person ID (`cs_member_id`). For a company query it's a company ID (`cs_company_id`). If a result has the wrong type for the query, it still takes up a slot in the ranking but can never count as relevant.
 - **Relevance is binary.** A result is relevant if its record in the corpus meets every hard constraint in the query. We grade against the data, not the real world, so information missing from the record counts as "not met".
+- **Duplicate profiles count once.** 94 person IDs are duplicates of another profile with the same LinkedIn URL. As in the service's ingest, the first ID in file order is canonical. `sets/person_aliases.json` maps each duplicate to its canonical ID. The scorer applies it to returned IDs, and a repeat of the same person takes up a slot but can't count as relevant twice.
 - **Evidence is logged but not scored.** The judge records which fields satisfied each criterion, so you can audit its decisions.
 
 ## Eval sets (`sets/`)
 
 | file | queries | truth | what it's for |
 |---|---|---|---|
-| `synthetic.jsonl` | 281 (191 people, 90 company) | exact, computed from structured fields | true recall; slices by routing path |
+| `synthetic.jsonl` | 279 (188 people, 91 company) | exact, computed from structured fields | true recall; slices by routing path |
 | `sample_people.jsonl` | 190 | LLM-judged, pooled | the supplied people queries |
 | `sample_companies.jsonl` | 247 | LLM-judged, pooled | the supplied company queries |
 
