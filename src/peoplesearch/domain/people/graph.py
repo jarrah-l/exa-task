@@ -1,8 +1,9 @@
 """Graph model for people and companies on Neo4j: schema, bulk load, and constraint → Cypher compilation.
 
 Schema
-    (:Person {id, name, headline, title, company, seniority, function, location, location_norm, prior})
-    (:Company {key, name, name_norm, aliases, industry, industry_norm, categories, employees, founded_year,
+    (:Person {id, name, headline, title, company, seniority, function, location, location_norm,
+             total_months, prior})
+    (:Company {key, name, name_norm, aliases, industry, industry_norm, categories, tags, employees, founded_year,
                total_funding, revenue, is_public, location_norm, in_corpus, prior})
     (:School {key, name})
     (:Person)-[:WORKED_AT {title, title_norm, seniority, function, from_year, to_year, is_current, months}]->(:Company)
@@ -115,6 +116,9 @@ CONDITIONS: dict[str, Callable[[Constraint, dict, _Params], str]] = {
     "founder_school": _staff,
     "degree": lambda c, v, P: _word_match(f"{v['e']}.degree_norm", c.value, P),
     "graduation_year": lambda c, v, P: _range(f"{v['e']}.to_year", c.value, P),
+    # Stored in months (the source data's unit); asked for in years.
+    "years_experience": lambda c, v, P: _range(f"{v['p']}.total_months",
+                                               [None if y is None else y * 12 for y in c.value], P),
     "location": lambda c, v, P: f"any(t IN {P(_terms(c.value))} WHERE {v['p']}.location_norm CONTAINS t)",
     "company_location": lambda c, v, P: f"any(t IN {P(_terms(c.value))} WHERE {v['c']}.location_norm CONTAINS t)",
 }
