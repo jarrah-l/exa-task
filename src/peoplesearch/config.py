@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     index_dir: Path = Path("var/lancedb")  # LanceDB lives on local disk; it is embedded, not a server
     # Persistent cache of API results (query embeddings, LLM plans), so reruns never pay twice.
     api_cache_path: Path = Path("var/api_cache.sqlite")
+    # Optional groups of equivalent names, e.g. [["Facebook", "Meta"]] (see core/synonyms.py).
+    synonyms_path: Path = Path("data/synonyms.json")
 
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"

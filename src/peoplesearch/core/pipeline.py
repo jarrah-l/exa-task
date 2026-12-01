@@ -20,6 +20,7 @@ from .interfaces import QueryParser
 from .resolution import TagResolver
 from .results import SearchResponse
 from .routing import route
+from .synonyms import Synonyms
 from .verify import Verifier, needs_verification
 
 # Below this share of entities having a value, a strict filter on the field gets an explanatory note.
@@ -29,7 +30,8 @@ SPARSE_FIELD = 0.9
 class SearchPipeline:
     def __init__(self, domain: Domain, parser: QueryParser, executor: Executor, backends: Backends = Backends(),
                  tags: TagResolver | None = None, verifier: Verifier | None = None,
-                 verify_default: bool = False, total_deadline_ms: float = 900, hints_default: bool = False):
+                 verify_default: bool = False, total_deadline_ms: float = 900, hints_default: bool = False,
+                 synonyms: Synonyms | None = None):
         self.domain = domain
         self.parser = parser
         self.executor = executor
@@ -39,6 +41,7 @@ class SearchPipeline:
         self.verify_default = verify_default  # whether requests that don't choose verify
         self.total_deadline_ms = total_deadline_ms  # request budget the verifier must fit in
         self.hints_default = hints_default  # whether the parser is shown matching vocabulary values
+        self.synonyms = synonyms or Synonyms()  # equivalent names supplied as data (renames, nicknames)
 
     async def search(
         self, query: str, k: int = 25, target: str | None = None, backends: Backends | None = None,
@@ -60,7 +63,7 @@ class SearchPipeline:
         note = self.tags.hints(query, target) if use_hints and self.tags else None
         plan = await (self.parser.parse(query, target, hints=note) if note else self.parser.parse(query, target))
         t_parse = time.perf_counter()
-        plan = self.domain.resolver.resolve(plan)
+        plan = self.domain.resolver.resolve(self.synonyms.expand(plan))
         if self.tags:
             plan = await run_in_threadpool(self.tags.resolve, plan)
         t_resolve = time.perf_counter()

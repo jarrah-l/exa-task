@@ -27,7 +27,8 @@ log = logging.getLogger(__name__)
 # What the model is told per field kind. Resolution against the data is chosen by kind, so the
 # prompt explains kinds once instead of explaining fields one by one.
 KIND_INSTRUCTIONS: dict[FieldKind, str] = {
-    FieldKind.ENTITY: "Names as the user writes them (a company, a school); they are looked up in the data.",
+    FieldKind.ENTITY: "Names as the user writes them (a company, a school); they are looked up in the data. "
+                      "Also list its well-known former or alternate names (\"Meta\" -> [\"Meta\", \"Facebook\"]).",
     FieldKind.CLOSED: "Pick only from the listed values (count = records having it), and only when the query "
                       "clearly states one. Otherwise leave the field out.",
     FieldKind.TAGS: "Give one or more short descriptive phrases for the category, spelling out abbreviations and "
