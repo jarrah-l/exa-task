@@ -69,7 +69,10 @@ class OpenRouter:
     def json_call(self, spec: str, prompt: str, stage: str, retries: int = 4) -> dict:
         model, _, effort = spec.partition("@")
         body = {"model": model, "messages": [{"role": "user", "content": prompt}],
-                "response_format": {"type": "json_object"}, "usage": {"include": True}}
+                "response_format": {"type": "json_object"}, "usage": {"include": True},
+                # Cheapest provider first. Without this, pilot 3's DeepSeek calls were routed to a provider
+                # charging ~10x the list price.
+                "provider": {"sort": "price"}}
         if effort == "off":
             # For models that reason by default (e.g. DeepSeek): reasoning tokens are most of their cost.
             body["reasoning"] = {"enabled": False}

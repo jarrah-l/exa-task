@@ -423,20 +423,28 @@ def main():
             print(f"  pool sizes: min {min(pools, default=0)}, max {max(pools, default=0)}, total {sum(pools):,}; "
                   f"{screened:,} pairs to screen ({-(-screened // args.screen_batch):,} calls, before triage)")
             continue
-        results = {}
+        results, skipped, valid = {}, set(), {}
         try:
             for n, q in enumerate(todo, 1):
+                # Synthetic templates are overgenerated so some can fail the answer-size bounds; once a
+                # template has its target number of usable queries, the rest aren't worth paying for.
+                target = q.get("target_count")
+                if q["source"] == "synthetic" and target and valid.get(q["template"], 0) >= target:
+                    skipped.add(q["query_id"])
+                    continue
                 r = labeller.label(q)
                 if r is not None:
                     results[q["query_id"]] = r
+                    if MIN_TRUTH <= len(r["relevant_ids"]) <= MAX_TRUTH:
+                        valid[q.get("template")] = valid.get(q.get("template"), 0) + 1
                 status = "incomplete, rerun to finish" if r is None else \
                     f"pool {r['pool_size']}, screened in {r['screened_in']}, relevant {len(r['relevant_ids'])}" \
                     if r["answerable"] else "unanswerable in this corpus"
                 print(f"  [{n}/{len(todo)}] {q['query_id']} {q['query'][:60]!r}: {status}  (spent ${llm.total_cost:.2f})")
         except BudgetExceeded as e:
             print(f"  stopped: {e}")
-        if len(results) == len(todo) and args.limit is None:
-            final = finalise(queries, results, models)
+        if len(results) + len(skipped) == len(todo) and args.limit is None:
+            final = finalise([q for q in queries if q["query_id"] not in skipped], results, models)
             tmp = Path(set_path).with_suffix(".tmp")
             with open(tmp, "w") as f:
                 for q in final:
