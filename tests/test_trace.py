@@ -62,7 +62,8 @@ class NoLLM:
 def pipeline(tmp_path_factory) -> SearchPipeline:
     text = LanceTextStore(tmp_path_factory.mktemp("lance"), HashEmbedder())
     text.build_collection("person_chunks", [
-        {"chunk_id": f"{pid}:0", "entity_id": pid, "text": body, "kind": "profile", "name": name}
+        {"chunk_id": f"{pid}:0", "entity_id": pid, "text": body, "kind": "profile", "name": name,
+         "is_current": True, "company_key": "1"}
         for pid, (name, body) in PEOPLE.items()
     ])
     gaz = Gazetteer(companies={"google": [("1", 20)]}, schools={}, places={"berlin"}, display={"1": "Google"})
