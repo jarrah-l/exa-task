@@ -65,11 +65,9 @@ class Bm25Searcher:
     def __init__(self, people_path: str, companies_path: str, k1: float = 1.2, b: float = 0.75):
         self.indexes = {"person": _Bm25Index(k1, b), "company": _Bm25Index(k1, b)}
         for p in load_people(people_path).values():
-            self.indexes["person"].add(p.id, " ".join([p.name, p.headline, p.summary, *p.current_titles,
-                                                        *p.current_companies, *p.past_companies, *p.schools,
-                                                        *p.current_industries]))
+            self.indexes["person"].add(p.id, p.card)
         for c in load_companies(companies_path).values():
-            self.indexes["company"].add(c.id, " ".join([c.name, c.industry, c.type, c.description, *c.keywords]))
+            self.indexes["company"].add(c.id, c.card)
         for index in self.indexes.values():
             index.finish()
 

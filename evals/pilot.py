@@ -1,0 +1,159 @@
+"""Pilot for label.py: pick the screener model and project the full run's cost before spending it.
+
+For about 18 queries (synthetic semantic ones plus sample people and company queries that triage
+says are answerable), it builds 80 candidates each: the 40 best BM25 matches (where the true answers
+mostly are) plus 40 random records from the pool (to see how much the screener lets through).
+The strong judge labels all of them, which is the reference. Each screener model then screens the
+same candidates, and we report:
+
+  recall     share of the judge's relevant records that the screener kept (yes or maybe).
+             Anything it drops is lost from the final labels, so this is the number that matters.
+  keep rate  share of the random half it kept: roughly the share of a full pool that goes on to
+             the judge, which drives cost.
+
+The judge's labels are written to qrels/judgments.jsonl, so the full run reuses them.
+
+Usage (from evals/):
+  python pilot.py --people ../data/people_sf_5k.jsonl --companies ../data/companies_sf_5k.jsonl \\
+      --key-file ~/query_router/open_router_key --max-usd 5
+"""
+
+import argparse
+import random
+import time
+from pathlib import Path
+
+from corpus import load_companies, load_people
+from label import (DEFAULT_JUDGE_MODEL, DEFAULT_TRIAGE_MODEL, SCREEN_BATCH, Labeller, load_jsonl, needs_label)
+from llm import BudgetExceeded, OpenRouter
+from searchers import _Bm25Index
+
+HERE = Path(__file__).parent
+DEFAULT_SCREENERS = ["google/gemini-2.5-flash-lite", "openai/gpt-5-nano@minimal", "openai/gpt-oss-120b"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--people", required=True)
+    parser.add_argument("--companies", required=True)
+    parser.add_argument("--key-file")
+    parser.add_argument("--screen-models", nargs="+", default=DEFAULT_SCREENERS)
+    parser.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL)
+    parser.add_argument("--triage-model", default=DEFAULT_TRIAGE_MODEL)
+    parser.add_argument("--per-group", type=int, default=6, help="queries from each of: synthetic, sample people, sample companies")
+    parser.add_argument("--candidates", type=int, default=80)
+    parser.add_argument("--workers", type=int, default=16)
+    parser.add_argument("--max-usd", type=float, default=5.0)
+    parser.add_argument("--seed", type=int, default=11)
+    args = parser.parse_args()
+
+    rng = random.Random(args.seed)
+    people, companies = load_people(args.people), load_companies(args.companies)
+    llm = OpenRouter(args.key_file, args.max_usd)
+    pricing = llm.check_models([args.triage_model, args.judge_model, *args.screen_models])
+    print("models found; list prices per 1M tokens (in / out):")
+    for model, (p_in, p_out) in pricing.items():
+        print(f"  {model:40s} ${p_in * 1e6:6.3f} / ${p_out * 1e6:6.3f}")
+    labeller = Labeller(llm, people, companies, args.triage_model, args.screen_models[0], args.judge_model,
+                        args.workers, direct_max=0)
+
+    bm25 = {"person": _Bm25Index(1.2, 0.75), "company": _Bm25Index(1.2, 0.75)}
+    for entity, records in (("person", people), ("company", companies)):
+        for i, r in records.items():
+            bm25[entity].add(i, r.card)
+        bm25[entity].finish()
+
+    # ---- choose pilot queries ----
+    synthetic = [q for q in load_jsonl(HERE / "sets" / "synthetic.jsonl") if needs_label(q)]
+    groups = {
+        "synthetic": [q for q in synthetic if (q.get("pool") or {}).get("kind") == "all"],
+        "sample people": [q for q in load_jsonl(HERE / "sets" / "sample_people.jsonl") if needs_label(q)],
+        "sample companies": [q for q in load_jsonl(HERE / "sets" / "sample_companies.jsonl") if needs_label(q)],
+    }
+    chosen, unanswerable, triaged = [], 0, 0
+    for name, qs in groups.items():
+        rng.shuffle(qs)
+        picked = 0
+        for q in qs:
+            if picked >= args.per_group:
+                break
+            if q["source"] == "synthetic":
+                criteria = q["criteria"]
+            else:
+                t = labeller.triage(q)
+                triaged += 1
+                if not t["answerable"]:
+                    unanswerable += 1
+                    continue
+                criteria = t["criteria"]
+            chosen.append((name, q, criteria))
+            picked += 1
+    print(f"\ntriaged {triaged} sample queries: {unanswerable} unanswerable in this corpus "
+          f"({unanswerable / max(triaged, 1):.0%}); piloting {len(chosen)} queries")
+
+    # ---- candidates and reference labels ----
+    half = args.candidates // 2
+    pilot = []
+    for name, q, criteria in chosen:
+        pool = labeller.pool(q)
+        pool_set = set(pool)
+        top = [i for _, i in bm25[q["entity_type"]].top(q["query"] + " " + " ".join(criteria), half * 3) if i in pool_set][:half]
+        rest = [i for i in pool if i not in set(top)]
+        rand = rng.sample(rest, min(half, len(rest)))
+        pilot.append((name, q, criteria, top, rand))
+    started = time.time()
+    try:
+        for name, q, criteria, top, rand in pilot:
+            labeller.adjudicate(q, criteria, top + rand)
+        print(f"judge labelled {sum(len(t) + len(r) for *_, t, r in pilot)} candidates in {time.time() - started:.0f}s")
+
+        # ---- each screener against the reference ----
+        rows = []
+        for model in args.screen_models:
+            started = time.time()
+            kept_rel = total_rel = kept_rand = n_rand = missed_queries = 0
+            for name, q, criteria, top, rand in pilot:
+                verdicts = labeller.screen(q, criteria, top + rand, model=model)
+                relevant = {i for i in top + rand if labeller.judgments.get((q["query_id"], i))}
+                kept = {i for i, v in verdicts.items() if v != "no"}
+                kept_rel += len(relevant & kept)
+                total_rel += len(relevant)
+                missed_queries += bool(relevant - kept)
+                kept_rand += len(kept & set(rand))
+                n_rand += len(rand)
+            pairs = sum(len(t) + len(r) for *_, t, r in pilot)
+            cost = llm.cost[f"screen:{model}"]
+            rows.append((model, kept_rel / max(total_rel, 1), missed_queries, kept_rand / max(n_rand, 1),
+                         cost / pairs * 1000, (time.time() - started) / max(llm.calls[f"screen:{model}"], 1)))
+    except BudgetExceeded as e:
+        print(f"stopped: {e}")
+        print(llm.report())
+        return
+
+    total_rel = sum(1 for (qid, _), rel in labeller.judgments.items() if rel and any(qid == p[1]["query_id"] for p in pilot))
+    print(f"\nreference: {total_rel} relevant among the pilot candidates\n")
+    print(f"{'screener':40s} {'recall':>7s} {'queries w/ a miss':>18s} {'keep rate':>10s} {'$ / 1k pairs':>13s}")
+    for model, recall, missed, keep, per_k, _ in rows:
+        print(f"{model:40s} {recall:7.1%} {missed:18d} {keep:10.1%} {per_k:13.4f}")
+
+    # ---- projection for the full run ----
+    judge_cost_each = llm.cost["adjudicate"] / max(llm.calls["adjudicate"], 1)
+    triage_cost_each = llm.cost["triage"] / max(llm.calls["triage"], 1)
+    answerable_share = 1 - unanswerable / max(triaged, 1)
+    n_samples = len(groups["sample people"]) + len(groups["sample companies"])
+    sample_pairs = answerable_share * (len(groups["sample people"]) * len(people) + len(groups["sample companies"]) * len(companies))
+    synthetic_pairs = sum(len(labeller.pool(q)) for q in synthetic)
+    print(f"\nprojection: {n_samples} sample queries (~{answerable_share:.0%} answerable), {len(synthetic)} synthetic queries")
+    print(f"  ~{sample_pairs + synthetic_pairs:,.0f} pairs to screen; judge ${judge_cost_each * 1000:.2f} per 1k, "
+          f"triage ${triage_cost_each:.4f} per query")
+    for model, recall, _, keep, per_k, _ in rows:
+        pairs = sample_pairs + synthetic_pairs
+        adjudications = keep * pairs
+        total = pairs / 1000 * per_k + adjudications * judge_cost_each + n_samples * triage_cost_each
+        print(f"  with {model:38s}: ~{adjudications:,.0f} judge calls, ~${total:,.0f} total "
+              f"(screen ${pairs / 1000 * per_k:,.0f}, judge ${adjudications * judge_cost_each:,.0f})")
+    print("\npilot spend:\n" + llm.report())
+
+
+if __name__ == "__main__":
+    main()
