@@ -65,12 +65,20 @@ Request (looking for {entity}s): {query}
 1. List the hard criteria a matching {entity} must satisfy. Only filters that decide a match: drop
    instructions about output format, what to extract, or how to prioritise. One criterion per
    independent condition; keep "or" alternatives inside one criterion.
-2. Decide whether any {entity} in THIS dataset could satisfy all criteria, given the facts above.
+2. If one criterion can be checked exactly from a record's text, give it as "narrow" so code can
+   cut the candidate pool before any model reads it. Use only one of:
+     {{"kind": "mentions", "name": "..."}}   a specific named company or school the {entity} must have
+                                            (e.g. "Lowe's", "US Naval Academy"); give its shortest
+                                            distinctive name. Not for a sector or type of company.
+     {{"kind": "employees", "min": N, "max": M}}   companies only: an employee-count range
+     {{"kind": "founded_after", "year": Y}}         companies only: founded after year Y
+   Otherwise use {{"kind": "all"}}. When unsure, use "all": a wrong narrowing loses true answers.
+3. Decide whether any {entity} in THIS dataset could satisfy all criteria, given the facts above.
    Answer false only when a criterion is impossible here, e.g. a location outside San Francisco or
    the US West Coast for people, or HQ outside San Francisco for companies, or information the records
    never contain. Answer true if it is possible, even if rare.
 
-Reply with JSON: {{"criteria": ["..."], "answerable": true/false, "reason": "one sentence"}}"""
+Reply with JSON: {{"criteria": ["..."], "narrow": {{"kind": "all"}}, "answerable": true/false, "reason": "one sentence"}}"""
 
 SCREEN_PROMPT = """You screen candidate records for a search engine over a fixed dataset. Judge only from each record.
 
@@ -127,6 +135,10 @@ def slug(model: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", model)
 
 
+def normalise(text: str) -> str:
+    return " " + re.sub(r"[^a-z0-9]+", " ", text.lower()).strip() + " "
+
+
 def bullet(criteria: list[str]) -> str:
     return "\n".join(f"- {c}" for c in criteria)
 
@@ -157,7 +169,8 @@ class Labeller:
         reply = self.llm.json_call(self.triage_model, TRIAGE_PROMPT.format(
             facts=CORPUS_FACTS, entity=q["entity_type"], query=q["query"], given=given), stage="triage")
         row = {"query_id": q["query_id"], "criteria": [str(c) for c in reply["criteria"]],
-               "answerable": bool(reply["answerable"]), "reason": reply.get("reason", ""), "model": self.triage_model}
+               "answerable": bool(reply["answerable"]), "reason": reply.get("reason", ""), "model": self.triage_model,
+               "narrow": reply.get("narrow") if isinstance(reply.get("narrow"), dict) else {"kind": "all"}}
         append_jsonl(QRELS / "criteria.jsonl", [row], self.lock)
         self.criteria_cache[q["query_id"]] = row
         return row
@@ -165,11 +178,18 @@ class Labeller:
     # ---- stage 2: pool ----
 
     def pool(self, q: dict) -> list[str]:
-        spec = q.get("pool") or {"kind": "all"}
+        spec = q.get("pool") or (self.criteria_cache.get(q["query_id"]) or {}).get("narrow") or {"kind": "all"}
         records = self.records[q["entity_type"]]
-        kind = spec["kind"]
+        kind = spec.get("kind", "all")
         if kind == "all":
             return list(records)
+        if kind == "mentions":
+            # Loose on purpose: the name anywhere in the card (any job, school, or description), after
+            # normalising case and punctuation. Whether it's current or past is left to the judge.
+            name = normalise(spec.get("name") or "")
+            hits = [i for i, r in records.items() if name and name in normalise(r.card)]
+            # No hit at all is more likely a spelling the triage model invented than a true empty set.
+            return hits or list(records)
         if kind == "current_company":
             return [i for i, p in records.items() if spec["value"] in p.current_companies]
         if kind == "past_company":
@@ -215,6 +235,48 @@ class Labeller:
         for rows in self._map(run, batches):
             verdicts.update({r["id"]: r["verdict"] for r in rows})
         return {i: verdicts[i] for i in ids if i in verdicts}
+
+    def score(self, q: dict, criteria: list[str], ids: list[str], spec: str) -> dict[str, float]:
+        """id -> score in [0, 1] from a scoring model, cached per model and query. Higher = more likely relevant.
+
+        spec "jev:<model>" asks the decision model one yes/no question per criterion about each record and
+        scores the record by its least likely criterion (all must hold). spec "rerank:<model>" scores the
+        record's card against the request and criteria as one query; those scores are not probabilities.
+        """
+        kind, _, model = spec.partition(":")
+        cache_path = QRELS / "score" / slug(spec) / f"{q['query_id']}.jsonl"
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        scores = {r["id"]: r["score"] for r in load_jsonl(cache_path)}
+        todo = [i for i in ids if i not in scores]
+        records = self.records[q["entity_type"]]
+        stage = f"score:{slug(spec)}"
+
+        if kind == "jev":
+            questions = {f"c{n}": f"Based only on this {q['entity_type']} record, does it meet this criterion: {c}"
+                         for n, c in enumerate(criteria)}
+
+            def run(i):
+                p = self.llm.decide(model, records[i].card, questions, stage)
+                # A refusal counts as 0.5: unsure, not a no.
+                row = {"id": i, "score": min(0.5 if v is None else float(v) for v in p.values()), "per_criterion": p}
+                append_jsonl(cache_path, [row], self.lock)
+                return [row]
+            batches = todo
+        elif kind == "rerank":
+            query = f"{q['query']}\nMust meet all of:\n{bullet(criteria)}"
+
+            def run(batch):
+                got = self.llm.rerank(model, query, [records[i].card for i in batch], stage)
+                rows = [{"id": i, "score": s} for i, s in zip(batch, got)]
+                append_jsonl(cache_path, rows, self.lock)
+                return rows
+            batches = [todo[i:i + 100] for i in range(0, len(todo), 100)]
+        else:
+            raise ValueError(f"unknown scorer {spec!r}: use jev:<model> or rerank:<model>")
+
+        for rows in self._map(run, batches):
+            scores.update({r["id"]: r["score"] for r in rows})
+        return {i: scores[i] for i in ids if i in scores}
 
     # ---- stage 4: adjudicate ----
 

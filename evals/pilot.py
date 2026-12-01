@@ -11,6 +11,10 @@ same candidates, and we report:
   keep rate  share of the random half it kept: roughly the share of a full pool that goes on to
              the judge, which drives cost.
 
+Scoring screeners (--score-models: Jev decision model, rerankers) return a number per record rather
+than yes/no, so for them we report the keep rate at the threshold that keeps 100%, 98% and 95% of the
+judge's relevant records. That threshold would then be fixed for the full run.
+
 The judge's labels are written to qrels/judgments.jsonl, so the full run reuses them.
 
 Usage (from evals/):
@@ -24,12 +28,14 @@ import time
 from pathlib import Path
 
 from corpus import load_companies, load_people
-from label import DEFAULT_JUDGE_MODEL, DEFAULT_TRIAGE_MODEL, SCREEN_BATCH, Labeller, load_jsonl, needs_label
+from label import DEFAULT_JUDGE_MODEL, DEFAULT_TRIAGE_MODEL, SCREEN_BATCH, Labeller, load_jsonl, needs_label, slug
 from llm import BudgetExceeded, OpenRouter
 from searchers import _Bm25Index
 
 HERE = Path(__file__).parent
 DEFAULT_SCREENERS = ["openai/gpt-oss-120b", "openai/gpt-5-nano@low", "openai/gpt-5-mini@minimal"]
+DEFAULT_SCORERS = ["jev:typesafe/jev-1.14", "rerank:cohere/rerank-v3.5"]
+RECALL_TARGETS = (1.0, 0.98, 0.95)
 
 
 def main():
@@ -38,6 +44,8 @@ def main():
     parser.add_argument("--companies", required=True)
     parser.add_argument("--key-file")
     parser.add_argument("--screen-models", nargs="+", default=DEFAULT_SCREENERS)
+    parser.add_argument("--score-models", nargs="*", default=DEFAULT_SCORERS,
+                        help="scoring screeners: jev:<model> or rerank:<model>; pass none to skip")
     parser.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL)
     parser.add_argument("--triage-model", default=DEFAULT_TRIAGE_MODEL)
     parser.add_argument("--per-group", type=int, default=6, help="queries from each of: synthetic, sample people, sample companies")
@@ -53,7 +61,7 @@ def main():
     rng = random.Random(args.seed)
     people, companies = load_people(args.people), load_companies(args.companies)
     llm = OpenRouter(args.key_file, args.max_usd)
-    pricing = llm.check_models([args.triage_model, args.judge_model, *args.screen_models])
+    pricing = llm.check_models([args.triage_model, args.judge_model, *args.screen_models, *args.score_models])
     print("models found; list prices per 1M tokens (in / out):")
     for model, (p_in, p_out) in pricing.items():
         print(f"  {model:40s} ${p_in * 1e6:6.3f} / ${p_out * 1e6:6.3f}")
@@ -99,6 +107,8 @@ def main():
     pilot = []
     for name, q, criteria in chosen:
         pool = labeller.pool(q)
+        if len(pool) < len(labeller.records[q["entity_type"]]):
+            print(f"  narrowed {q['query_id'][:8]} to {len(pool)} records: {q['query'][:70]!r}")
         pool_set = set(pool)
         top = [i for _, i in bm25[q["entity_type"]].top(q["query"] + " " + " ".join(criteria), half * 3) if i in pool_set][:half]
         rest = [i for i in pool if i not in set(top)]
@@ -130,6 +140,29 @@ def main():
             stage = f"screen:{labeller.screen_variant(model)}"
             rows.append((model, kept_rel / max(total_rel, 1), missed_queries, kept_rand / max(n_rand, 1),
                          llm.cost[stage] / pairs * 1000, (time.time() - started) / max(llm.calls[stage], 1)))
+
+        # ---- scoring screeners: keep rate at a threshold chosen for recall ----
+        score_rows = []
+        for spec in args.score_models:
+            started = time.time()
+            rel_scores, rand_scores = [], []
+            try:
+                for name, q, criteria, top, rand in pilot:
+                    s = labeller.score(q, criteria, top + rand, spec)
+                    rel_scores += [s[i] for i in top + rand if i in s and labeller.judgments.get((q["query_id"], i))]
+                    rand_scores += [s[i] for i in rand if i in s]
+            except RuntimeError as e:  # an unavailable model shouldn't sink the rest of the pilot
+                print(f"{spec}: failed, skipped ({e})")
+                continue
+            pairs = sum(len(t) + len(r) for *_, t, r in pilot)
+            per_k = llm.cost[f"score:{slug(spec)}"] / pairs * 1000
+            at = []
+            for target in RECALL_TARGETS:
+                # Highest threshold that still keeps `target` of the relevant records.
+                ranked = sorted(rel_scores, reverse=True)
+                threshold = ranked[max(0, int(round(target * len(ranked))) - 1)] if ranked else 0.0
+                at.append((target, threshold, sum(x >= threshold for x in rand_scores) / max(len(rand_scores), 1)))
+            score_rows.append((spec, at, per_k, time.time() - started))
     except BudgetExceeded as e:
         print(f"stopped: {e}")
         print(llm.report())
@@ -141,7 +174,16 @@ def main():
     for model, recall, missed, keep, per_k, _ in rows:
         print(f"{model:40s} {recall:7.1%} {missed:18d} {keep:10.1%} {per_k:13.4f}")
 
-    best = max(rows, key=lambda r: r[1])[0]
+    if score_rows:
+        print(f"\n{'scorer':40s} {'recall target':>13s} {'threshold':>10s} {'keep rate':>10s} {'$ / 1k pairs':>13s}")
+        for spec, at, per_k, _ in score_rows:
+            for target, threshold, keep in at:
+                print(f"{spec:40s} {target:13.0%} {threshold:10.3f} {keep:10.1%} {per_k:13.4f}")
+        for spec, at, per_k, _ in score_rows:
+            # Treat the 98% row like a yes/no screener in the projection below.
+            rows.append((spec + " @98%", 0.98, None, at[1][2], per_k, None))
+
+    best = max((r for r in rows if r[2] is not None), key=lambda r: r[1])[0]
     if misses.get(best) and args.show_misses:
         print(f"\nrelevant records {best} dropped (up to {args.show_misses}):")
         for q, criteria, i in misses[best][:args.show_misses]:
