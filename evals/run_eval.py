@@ -70,14 +70,35 @@ def score_query(query: dict, ranked: list[str], partial: set[str], ks: list[int]
             row[f"cappedR@{k}"] = capped_recall_at_k(ranked, relevant, k)
         return row
 
-    # Sample query: labels are partial. Recall is relative to every relevant person found by any run so far.
+    # Labels are partial: precision from judged results. Recall is relative to every relevant result
+    # found by any run so far, except for "broad" queries (hundreds of answers), which are precision-only.
     labels = judgments.get(query["query_id"], {})
     known_relevant = {pid for pid, rel in labels.items() if rel}
     row["n_known_relevant"] = len(known_relevant)
     for k in ks:
         row[f"P@{k}"], row[f"judged@{k}"] = judged_precision_at_k(ranked, labels, k)
-        row[f"R@{k}"] = recall_at_k(ranked, known_relevant, k)
+        if query.get("truth") != "llm_precision":
+            row[f"R@{k}"] = recall_at_k(ranked, known_relevant, k)
     return row
+
+
+def judge_missing(args, ranked_queries, max_k: int):
+    """Judge, with label.py's judge, any top-k result of a partially labelled query that has no label yet."""
+    from corpus import load_companies, load_people
+    from label import DEFAULT_JUDGE_MODEL, Labeller
+    from llm import OpenRouter
+
+    companies = load_companies(args.companies)
+    people = load_people(args.people, companies)
+    llm = OpenRouter(args.judge_key_file, args.judge_max_usd)
+    labeller = Labeller(llm, people, companies, "", [""], DEFAULT_JUDGE_MODEL, workers=16, direct_max=0)
+    for q, ranked, _ in ranked_queries:
+        if q.get("complete") or q["category"] == "no_answer" or not q.get("criteria"):
+            continue
+        records = labeller.records[q["entity_type"]]
+        ids = [i for i in ranked[:max_k] if i in records]
+        labeller.adjudicate(q, q["criteria"], ids)
+    print(f"judged missing results: ${llm.total_cost:.2f}")
 
 
 def summarise(rows: list[dict], ks: list[int], group_key: str) -> dict:
@@ -137,6 +158,11 @@ def main():
                         help="tell the service each query's entity type (&type=), instead of letting it infer")
     parser.add_argument("--split", choices=["train", "heldout", "all"], default="all",
                         help="tune on train, report heldout (see splits.py)")
+    parser.add_argument("--judge-key-file", help="judge unlabelled top-k results of partially labelled queries "
+                        "(e.g. the precision-only 'broad' ones) with label.py's judge; needs --people/--companies")
+    parser.add_argument("--people")
+    parser.add_argument("--companies")
+    parser.add_argument("--judge-max-usd", type=float, default=2.0)
     parser.add_argument("--by", choices=["category", "template", "entity_type"], default="category")
     args = parser.parse_args()
 
@@ -150,7 +176,7 @@ def main():
 
     runs_dir = HERE / "runs"
     runs_dir.mkdir(exist_ok=True)
-    rows, latencies, errors = [], [], 0
+    ranked_by_query, latencies, errors = {}, [], 0
     with open(runs_dir / f"{args.name}.jsonl", "w") as run_file:
         for q in queries:
             results, latency_ms, error = timed_search(searcher, q["query"], max_k, q["entity_type"])
@@ -167,7 +193,12 @@ def main():
                                        "ranked": ranked,
                                        "partial": sorted(partial), "latency_ms": round(latency_ms, 1),
                                        "error": error}) + "\n")
-            rows.append(score_query(q, ranked, partial, args.k, judgments))
+            ranked_by_query[q["query_id"]] = (q, ranked, partial)
+
+    if args.judge_key_file:
+        judge_missing(args, [v for v in ranked_by_query.values()], max_k)
+        judgments = load_judgments(args.qrels)
+    rows = [score_query(q, ranked, partial, args.k, judgments) for q, ranked, partial in ranked_by_query.values()]
 
     summary = summarise(rows, args.k, args.by)
     p50, p95 = (quantiles(latencies, n=20)[9], quantiles(latencies, n=20)[18]) if len(latencies) > 1 else (latencies[0],) * 2

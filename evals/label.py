@@ -391,6 +391,15 @@ def finalise(queries: list[dict], results: dict[str, dict], models: dict) -> lis
             continue
         q = {**q, "relevant_ids": r["relevant_ids"], "complete": True, "truth": "llm", "criteria": r["criteria"],
              "label_stats": {"pool": r["pool_size"], "screened_in": r["screened_in"], **models}}
+        if q["source"] == "synthetic" and r.get("too_broad"):
+            # Hundreds of answers: no complete set, but kept as a precision-only query. run_eval judges
+            # each engine's top results on demand (--judge-key-file).
+            per_template[("broad", q["template"])] = per_template.get(("broad", q["template"]), 0) + 1
+            if q.get("target_count") and per_template[("broad", q["template"])] > max(2, q["target_count"] // 3):
+                continue
+            kept.append({**q, "relevant_ids": None, "complete": False, "truth": "llm_precision", "category": "broad",
+                         "criteria": r["criteria"], "label_stats": {"screened_in_estimate": r["screened_in"], **models}})
+            continue
         if q["source"] == "synthetic":
             n = len(q["relevant_ids"])
             if not (MIN_TRUTH <= n <= MAX_TRUTH):
