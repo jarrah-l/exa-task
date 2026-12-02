@@ -324,3 +324,16 @@ def test_core_prompt_text_names_no_domain_words():
     core_text = " ".join([*parsing.KIND_INSTRUCTIONS.values(), parsing.RULES]).lower()
     for word in ("compan", "person", "people", "employer", "school", "title", "seniority", "founder", "job", "role"):
         assert word not in core_text, word
+
+
+def test_schema_file_loads_and_rejects_unknown_targets(tmp_path):
+    from peoplesearch.core.schema_config import Schema
+    from peoplesearch.domain.people.catalog import SCHEMA
+
+    assert SCHEMA.default_target == "person" and SCHEMA.catalog.get("employer_industry").vocab == "company_tags"
+    assert SCHEMA.catalog.get("similar_company").expansion.rewrite_to == {"person": "employer", "company": "company"}
+    bad = tmp_path / "schema.toml"
+    bad.write_text('[entities.item]\ndescription = "x"\ncollection = "c"\n'
+                   '[[fields]]\nname = "f"\nbackend = "graph"\ndescription = "d"\nops = ["in"]\ntargets = ["nope"]\n')
+    with pytest.raises(ValueError, match="unknown entity types"):
+        Schema.load(bad)
