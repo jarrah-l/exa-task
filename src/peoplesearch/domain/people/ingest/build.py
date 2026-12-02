@@ -13,21 +13,24 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from peoplesearch.infra.embedding_cache import EmbeddingCache
 from peoplesearch.infra.lance_store import LanceTextStore
 from peoplesearch.infra.neo4j_client import Neo4jClient
 
-from ..catalog import COMPANY_COLLECTION, PERSON_COLLECTION
+from ..catalog import CATALOG, COMPANY_COLLECTION, PERSON_COLLECTION
+from .. import coverage
 from ..gazetteer import Gazetteer
 from ..graph import PeopleGraph
+from . import vocabularies
 from .records import load_corpus
 
 log = logging.getLogger(__name__)
 MANIFEST = "manifest.json"
-
-
 # Bump when ingest changes what it writes (records, graph schema, chunking), so `ingest --if-needed`
 # rebuilds. Re-embedding is cheap after a bump because unchanged texts come from the embedding cache.
-INGEST_VERSION = 2
+# 2: duplicate profiles collapsed / person chunks carry is_current (two branches, both "2"); 3: both.
+# 5: company tags + value vocabularies, field_stats.json, years_experience.
+INGEST_VERSION = 6
 
 
 def input_fingerprint(data_dir: Path, embedder_id: str) -> str:
@@ -69,6 +72,10 @@ def run_ingest(data_dir: Path, index_dir: Path, neo4j: Neo4jClient, text: LanceT
         stats["graph"] = graph_job.result()
         log.info("graph loaded: %s", stats["graph"])
     Gazetteer.build(corpus).save(index_dir / "gazetteer.json")
+    coverage.save(coverage.compute(corpus), index_dir)
+    coverage.save_stats(coverage.field_stats(corpus), index_dir)
+    # After the text index, so two embedding caches never write the same table at once.
+    stats["vocabularies"] = vocabularies.build_all(corpus, CATALOG, EmbeddingCache(text.db, text.embedder), index_dir)
 
     stats["seconds"] = round(time.perf_counter() - t0, 1)
     (index_dir / MANIFEST).write_text(json.dumps({"fingerprint": fingerprint, **stats}, indent=2))

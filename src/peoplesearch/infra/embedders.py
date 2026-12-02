@@ -1,14 +1,20 @@
-"""Embedding backends. All return L2-normalised float32 vectors so dot product == cosine."""
+"""Embeddings via OpenAI text-embedding-3-small (direct or through OpenRouter).
+
+Vectors are L2-normalised float32, so dot product == cosine. Other backends can implement the
+``core.interfaces.Embedder`` protocol; this is the only one shipped, so every index and every reported
+number uses the same model.
+"""
 
 from __future__ import annotations
 
 import threading
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
-from functools import lru_cache
 from typing import Sequence
 
 import numpy as np
+
+from peoplesearch.infra.disk_cache import DiskCache, cache_key
 
 
 def _normalise(v: np.ndarray) -> np.ndarray:
@@ -16,48 +22,9 @@ def _normalise(v: np.ndarray) -> np.ndarray:
     return v / np.clip(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12, None)
 
 
-class FastEmbedEmbedder:
-    """Local ONNX model (default BAAI/bge-small-en-v1.5): ~10–30 ms per query on a laptop CPU, no network."""
-
-    def __init__(self, model: str, workers: int = 1, batch_size: int = 32):
-        from fastembed import TextEmbedding
-
-        self.model = TextEmbedding(model)
-        self.name = model
-        self.workers = max(1, workers)
-        self.batch_size = batch_size
-        self.dim = len(next(iter(self.model.embed(["probe"]))))
-
-    def embed_documents(self, texts: Sequence[str]) -> np.ndarray:
-        # Never parallel=0 (one process per core): on a many-core laptop that multiplies model and
-        # activation memory by the core count and exhausted 30 GB of RAM in practice.
-        parallel = self.workers if self.workers > 1 and len(texts) > 2000 else None
-        return _normalise(np.stack(list(self.model.embed(list(texts), batch_size=self.batch_size, parallel=parallel))))
-
-    @lru_cache(maxsize=4096)
-    def embed_query(self, text: str) -> np.ndarray:
-        return _normalise(next(iter(self.model.query_embed(text))))
-
-
-class WordLlamaEmbedder:
-    """Static token-embedding model whose weights ship in the wheel. Sub-millisecond and fully offline,
-    but noticeably weaker than a transformer; meant for tests and air-gapped environments."""
-
-    def __init__(self) -> None:
-        from pathlib import Path
-
-        import wordllama
-        from wordllama import WordLlama
-
-        self.model = WordLlama.load(cache_dir=Path(wordllama.__file__).parent, disable_download=True)
-        self.name = "wordllama-l2-supercat"
-        self.dim = int(self.model.embed(["probe"]).shape[1])
-
-    def embed_documents(self, texts: Sequence[str]) -> np.ndarray:
-        return _normalise(self.model.embed(list(texts)))
-
-    def embed_query(self, text: str) -> np.ndarray:
-        return _normalise(self.model.embed([text])[0])
+def _query_key(text: str) -> str:
+    # Case and spacing barely move an embedding, so "Sales Leaders" reuses "sales leaders".
+    return " ".join(text.lower().split())
 
 
 class OpenAIEmbedder:
@@ -67,7 +34,8 @@ class OpenAIEmbedder:
     CPU. Queries cost one network round trip (~100-300 ms), which the pipeline overlaps with parsing.
     """
 
-    def __init__(self, model: str, base_url: str, api_key: str, concurrency: int = 8, request_batch: int = 256):
+    def __init__(self, model: str, base_url: str, api_key: str, concurrency: int = 8, request_batch: int = 256,
+                 disk_cache: DiskCache | None = None):
         from openai import OpenAI
 
         self.client = OpenAI(base_url=base_url, api_key=api_key, timeout=30.0, max_retries=3)
@@ -79,6 +47,7 @@ class OpenAIEmbedder:
         self._queries: OrderedDict[str, Future] = OrderedDict()
         self._lock = threading.Lock()
         self._pool = ThreadPoolExecutor(4)
+        self._disk = disk_cache  # survives restarts: a query text is embedded at most once, ever
         self.dim = len(self.embed_query("probe"))
 
     def _create(self, texts: list[str]) -> list[list[float]]:
@@ -102,15 +71,44 @@ class OpenAIEmbedder:
             return future.result()
         except Exception:
             with self._lock:  # don't memoise failures
-                if self._queries.get(text) is future:
-                    del self._queries[text]
+                key = _query_key(text)
+                if self._queries.get(key) is future:
+                    del self._queries[key]
             raise
 
+    def embed_queries(self, texts: Sequence[str]) -> np.ndarray:
+        """Query embeddings for several texts with one API call for those not already cached."""
+        keys = [_query_key(t) for t in texts]
+        vectors: dict[str, np.ndarray] = {}
+        for k in dict.fromkeys(keys):
+            future = self._queries.get(k)
+            if future is not None and future.done() and not future.exception():
+                vectors[k] = future.result()
+            elif self._disk is not None and (hit := self._disk.get(cache_key(self.model, k))) is not None:
+                vectors[k] = np.frombuffer(hit, dtype=np.float32)
+        missing = [k for k in dict.fromkeys(keys) if k not in vectors]
+        if missing:
+            for k, v in zip(missing, _normalise(np.array(self._create(missing)))):
+                vectors[k] = v
+                if self._disk is not None:
+                    self._disk.put(cache_key(self.model, k), v.tobytes())
+        return np.stack([vectors[k] for k in keys])
+
+    def _embed_one(self, text: str) -> np.ndarray:
+        key = cache_key(self.model, text)
+        if self._disk is not None and (hit := self._disk.get(key)) is not None:
+            return np.frombuffer(hit, dtype=np.float32)
+        vector = _normalise(np.array(self._create([text])[0]))
+        if self._disk is not None:
+            self._disk.put(key, vector.tobytes())
+        return vector
+
     def _query_future(self, text: str) -> Future:
+        text = _query_key(text)
         with self._lock:
             future = self._queries.get(text)
             if future is None:
-                future = self._pool.submit(lambda: _normalise(np.array(self._create([text])[0])))
+                future = self._pool.submit(self._embed_one, text)
                 self._queries[text] = future
                 if len(self._queries) > 4096:
                     self._queries.popitem(last=False)
@@ -119,16 +117,10 @@ class OpenAIEmbedder:
             return future
 
 
-def make_embedder(settings) -> "FastEmbedEmbedder | WordLlamaEmbedder | OpenAIEmbedder":
-    kind = settings.embedder
-    if kind == "fastembed":
-        return FastEmbedEmbedder(settings.embed_model, settings.embed_workers, settings.embed_batch_size)
-    if kind == "wordllama":
-        return WordLlamaEmbedder()
-    if kind == "openai":
-        key = settings.resolved_embed_key()
-        if not key:
-            raise RuntimeError("PS_EMBEDDER=openai needs an API key (PS_EMBED_API_KEY_FILE or the LLM key)")
-        return OpenAIEmbedder(settings.embed_model, settings.resolved_embed_base_url(), key,
-                              settings.embed_concurrency, settings.embed_request_batch)
-    raise ValueError(f"unknown embedder {kind!r}")
+def make_embedder(settings) -> OpenAIEmbedder:
+    key = settings.resolved_embed_key()
+    if not key:
+        raise RuntimeError("embeddings need an API key: PS_EMBED_API_KEY_FILE, or the LLM key file")
+    return OpenAIEmbedder(settings.embed_model, settings.resolved_embed_base_url(), key,
+                          settings.embed_concurrency, settings.embed_request_batch,
+                          disk_cache=DiskCache(settings.api_cache_path, "query_embeddings"))

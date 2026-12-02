@@ -1,4 +1,4 @@
-"""In-memory name dictionaries (companies, schools, places) for fast entity lookup at query time.
+"""In-memory name dictionaries (companies, schools) for fast entity lookup at query time.
 
 Built once at ingest from the corpus and saved as JSON next to the text index, so the API process
 can resolve "google" → company keys in microseconds without a database round trip.
@@ -15,7 +15,6 @@ from rapidfuzz import fuzz, process
 
 from .ingest.records import Corpus
 from .normalize import compact, fold, norm_company, school_aliases
-from .vocab import PLACE_ALIASES
 
 
 @dataclass
@@ -23,7 +22,6 @@ class Gazetteer:
     # name -> [(key, popularity)], most popular first. Popularity = number of people linked.
     companies: dict[str, list[tuple[str, int]]] = field(default_factory=dict)
     schools: dict[str, list[tuple[str, int]]] = field(default_factory=dict)
-    places: set[str] = field(default_factory=set)
     display: dict[str, str] = field(default_factory=dict)  # key -> display name
 
     # ---- lookup ----
@@ -44,10 +42,6 @@ class Gazetteer:
             match = process.extractOne(key, table.keys(), scorer=fuzz.ratio, score_cutoff=90)
             hits = table.get(match[0]) if match else None
         return [k for k, _ in hits or []]
-
-    def popularity(self, table: str, name: str) -> int:
-        hits = getattr(self, table).get(name) or []
-        return max((p for _, p in hits), default=0)
 
     # ---- build / persist ----
 
@@ -71,22 +65,14 @@ class Gazetteer:
             g.display[s["key"]] = s["name"]
         g.companies = {k: sorted(v.items(), key=lambda kv: -kv[1]) for k, v in companies.items()}
         g.schools = {k: sorted(v.items(), key=lambda kv: -kv[1]) for k, v in schools.items()}
-
-        places: set[str] = set(PLACE_ALIASES)
-        for loc in [p.get("location") for p in corpus.people] + [p.get("location") for p in corpus.positions]:
-            for part in (loc or "").split(","):
-                if (f := fold(part)) and len(f) > 2:
-                    places.add(f)
-        g.places = places
         return g
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"companies": self.companies, "schools": self.schools,
-                                    "places": sorted(self.places), "display": self.display}))
+        path.write_text(json.dumps({"companies": self.companies, "schools": self.schools, "display": self.display}))
 
     @classmethod
     def load(cls, path: Path) -> "Gazetteer":
         d = json.loads(path.read_text())
         to_pairs = lambda t: {k: [tuple(x) for x in v] for k, v in t.items()}  # noqa: E731
-        return cls(to_pairs(d["companies"]), to_pairs(d["schools"]), set(d["places"]), d["display"])
+        return cls(to_pairs(d["companies"]), to_pairs(d["schools"]), d["display"])

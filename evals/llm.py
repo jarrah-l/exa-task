@@ -70,7 +70,7 @@ class OpenRouter:
         model, _, effort = spec.partition("@")
         body = {"model": model, "messages": [{"role": "user", "content": prompt}],
                 "response_format": {"type": "json_object"}, "usage": {"include": True},
-                # Cheapest provider first. Without this, pilot 3's DeepSeek calls were routed to a provider
+                # Cheapest provider first. Without this, DeepSeek calls were routed to a provider
                 # charging ~10x the list price.
                 "provider": {"sort": "price"}}
         if effort == "off":

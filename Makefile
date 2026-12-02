@@ -7,9 +7,9 @@ Q ?= people that work at google
 up: ## Start Neo4j + API in Docker (ingests on first run), then wait until the API answers
 	@[ -n "$(wildcard data/*.zip data/*.jsonl)" ] || { echo "Put 5k_connected.zip (or the .jsonl files) in ./data first"; exit 1; }
 	@mkdir -p .secrets var && touch .secrets/no_key
-	@[ "$(KEY_FILE)" != ".secrets/no_key" ] || echo "No OpenRouter key at $(OPENROUTER_KEY_FILE): LLM parser disabled, rules only"
+	@[ "$(KEY_FILE)" != ".secrets/no_key" ] || echo "No OpenRouter key at $(OPENROUTER_KEY_FILE): LLM parser disabled, every query is searched as plain text"
 	OPENROUTER_KEY_FILE=$(KEY_FILE) docker compose up -d --build
-	@echo "Waiting for the API (first run builds the indexes and downloads the embedding model)..."
+	@echo "Waiting for the API (first run embeds the corpus and builds the indexes)..."
 	@until curl -sf localhost:8000/health >/dev/null; do sleep 3; done
 	@echo "Ready: curl 'localhost:8000/search?q=people+that+work+at+google'"
 
@@ -22,7 +22,7 @@ logs:
 # ---- local development: Neo4j in Docker, the API in a local venv (fastest on a Mac) ----
 
 install:
-	python3 -m venv .venv && .venv/bin/pip install -q -e ".[fastembed,wordllama,dev]"
+	python3 -m venv .venv && .venv/bin/pip install -q -e ".[dev]"
 
 neo4j:
 	@mkdir -p .secrets && touch .secrets/no_key

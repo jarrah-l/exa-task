@@ -1,0 +1,63 @@
+# Parser prompt content specific to the people + companies corpus.
+#
+# core/parsing.py builds the prompt from the catalog (fields, kinds, closed values, data spreads) and
+# generic rules; everything here is appended as data. Examples are checked against the eval sets:
+# none of them may appear there.
+
+# Appended to the generic instruction for each field kind.
+[kind_notes]
+entity = 'For example a company or a school; "Meta" -> ["Meta", "Facebook"].'
+tags = "For example 'ai startups' gives 'artificial intelligence', and 'toys and games' gives ['toys', 'games']."
+number = "'experienced', 'large' and 'early-stage' are such vague words."
+
+guidance = """
+Notes:
+- The target is what the user wants listed: a role or person noun ("investors", "founders") means people, even when a company type follows; companies only when companies themselves are asked for.
+- employer/company/school values are names as a user would write them ("Google", "Stanford University").
+- title is the role as the user phrased it, one short phrase, matched semantically; seniority and function refine it. "devs" or "experienced" are not a seniority or function.
+- A word naming a level of roles ("executives", "leaders") is the set of seniority values it covers, not a title. Seniority or function is required only when the query names it ("senior", "director-level or above", "in sales"); inferred from other words ("leadership", "technical founders", "investors") it is required=false.
+- A role is current unless the query says otherwise; "at X" puts role and employer in the same current job. "used to work at X" / "ex-X" make only the employer former; a role is former only when the query says so ("former CTOs").
+- Companies described by their people use staff_past_employer, staff_school or founder_school; "hired from X" describes their staff. People described by several facts or by their role there: employee with a nested person plan.
+- "companies like X" is similar_company with X's name and a short description of what X does.
+"""
+
+# Worked examples: a query and the plan for it (JSON).
+[[examples]]
+query = "engineers at large fintech companies in Berlin"
+plan = '''{"target": "person", "constraints": [
+  {"field": "title", "op": "match", "value": ["engineer"], "temporal": "current", "required": true},
+  {"field": "employer_industry", "op": "match", "value": ["financial technology"], "temporal": "current", "required": true},
+  {"field": "employer_size", "op": "range", "value": [1000, null], "temporal": "current", "required": false},
+  {"field": "location", "op": "match", "value": ["berlin"], "required": true}],
+ "text_query": null}'''
+
+[[examples]]
+query = "experienced people who used to work at openai"
+plan = '''{"target": "person", "constraints": [
+  {"field": "employer", "op": "in", "value": ["OpenAI"], "temporal": "former", "required": true},
+  {"field": "years_experience", "op": "range", "value": [10, null], "required": false}],
+ "text_query": null}'''
+
+[[examples]]
+query = "ai startups with under 50 people"
+plan = '''{"target": "company", "constraints": [
+  {"field": "industry", "op": "match", "value": ["artificial intelligence"], "required": true},
+  {"field": "headcount", "op": "range", "value": [null, 50], "required": true}],
+ "text_query": null}'''
+
+[[examples]]
+query = "top 10 companies that hired the most people from Google"
+plan = '''{"target": "company", "constraints": [
+  {"field": "staff_past_employer", "op": "in", "value": ["Google"], "required": true, "aggregate": "count"}],
+ "text_query": null, "limit": 10}'''
+
+[[examples]]
+query = "designers at companies whose head of product used to work at Airbnb"
+plan = '''{"target": "person", "constraints": [
+  {"field": "title", "op": "match", "value": ["designer"], "temporal": "current", "required": true},
+  {"field": "employer", "op": "where", "temporal": "current", "required": true, "value": {"constraints": [
+    {"field": "employee", "op": "where", "temporal": "current", "required": true, "value": {"constraints": [
+      {"field": "seniority", "op": "in", "value": ["Head"], "temporal": "current", "required": true},
+      {"field": "function", "op": "in", "value": ["Product"], "temporal": "current", "required": true},
+      {"field": "employer", "op": "in", "value": ["Airbnb"], "temporal": "former", "required": true}]}}]}}],
+ "text_query": null}'''
