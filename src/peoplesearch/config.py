@@ -65,9 +65,6 @@ class Settings(BaseSettings):
     # Whole-request latency budget; the verifier gets what parsing and retrieval left over.
     # 1000 so the verifier fits on most cold queries (target: uncached p90 under 1 s with reranking).
     total_deadline_ms: int = 1000
-    # Time the verifier always gets, even when that runs the request past total_deadline_ms. 0 = none.
-    # Off: a 400 ms floor pushed 23-28 of 122 cold queries over 1 s with no held-out gain (2026-12-02).
-    verify_min_ms: int = 0
 
     # --- search -----------------------------------------------------------
     default_k: int = 25
@@ -79,15 +76,8 @@ class Settings(BaseSettings):
     # Also admit tags most of whose companies the matched tags already cover (siblings learned from
     # co-occurrence; needs INGEST_VERSION >= 6). Held-out P@10 0.508 -> 0.538, R@20 0.300 -> 0.327.
     tag_sibling_share: float | None = 0.5
-    # Experiment, off: drop similarity-only matches carried by more than this share of companies
-    # (helped on train, not on held-out).
-    tag_max_share: float | None = None
     # Fusion bonus per satisfied soft constraint, in RRF units (core.ranking.RankWeights.soft_match).
     soft_match_weight: float = 0.5
-    # Latency: embed the raw query (started while the LLM parses) for vector search, not the plan's text.
-    # On by default: cold, it cut total p50/p90 from 888/998 to 783/971 ms and let the verifier run on
-    # 112 of 122 queries instead of 74, raising held-out P@10 from 0.495 to 0.514.
-    vector_from_query: bool = True
     # Latency: run text search on the raw query while the LLM parses, and reuse it when the plan allows.
     speculative_text: bool = False
     # Experiment, off: text search mode ("vector") when the text query is made only of constraint values

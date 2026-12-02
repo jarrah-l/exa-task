@@ -209,7 +209,7 @@ def test_stale_local_vectors_are_ignored(tmp_path):
     assert VocabIndex.for_index_dir(tmp_path, "company_tags").has_local is False
 
 
-def test_siblings_and_share_come_from_value_co_occurrence(tmp_path):
+def test_siblings_come_from_value_co_occurrence(tmp_path):
     from collections import Counter
 
     from peoplesearch.core.vocab_build import write_vocabulary
@@ -226,9 +226,8 @@ def test_siblings_and_share_come_from_value_co_occurrence(tmp_path):
     counts = Counter(v for vs in carriers for v in vs)
     write_vocabulary("company_tags", counts, Embed(), tmp_path / "vocab", carriers=carriers)
     vocab = VocabIndex.for_index_dir(tmp_path, "company_tags")
-    assert vocab.share("ai") == 12 / 18
     assert vocab.siblings(["ai"], 0.5, 10) == ["machine learning"]
 
-    resolver = TagResolver(CATALOG, {"company_tags": vocab}, FakeEmbed(), tau=0.99, sibling_share=0.5, max_share=0.2)
+    resolver = TagResolver(CATALOG, {"company_tags": vocab}, FakeEmbed(), tau=0.99, sibling_share=0.5)
     plan = resolver.resolve(_plan(("employer_industry", ["ai"])))
-    assert plan.constraints[0].resolved == ["ai", "machine learning"]  # exact value kept despite its share
+    assert plan.constraints[0].resolved == ["ai", "machine learning"]

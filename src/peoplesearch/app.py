@@ -111,10 +111,10 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
     local = make_value_embedder(settings)
     tags = TagResolver(domain.catalog, domain.vocabs, domain.text.embed_queries, settings.tag_tau, settings.tag_limit,
                        local_embed=local.embed if local else None, hint_neighbours=settings.hint_neighbours,
-                       sibling_share=settings.tag_sibling_share, max_share=settings.tag_max_share)
+                       sibling_share=settings.tag_sibling_share)
     scorer_for = make_scorer_factory(settings)
     return SearchPipeline(domain, parser, executor, Backends.parse(settings.backends), tags,
                           scorer_for=scorer_for, verifier=make_verifier(settings, scorer_for), verify_default=settings.verify_enabled,
                           total_deadline_ms=settings.total_deadline_ms, hints_default=settings.vocab_hints,
-                          synonyms=Synonyms.load(settings.synonyms_path), vector_from_query=settings.vector_from_query, speculative=settings.speculative_text,
-                          concept_text_mode=settings.concept_text_mode, verify_min_ms=settings.verify_min_ms)
+                          synonyms=Synonyms.load(settings.synonyms_path), speculative=settings.speculative_text,
+                          concept_text_mode=settings.concept_text_mode)
