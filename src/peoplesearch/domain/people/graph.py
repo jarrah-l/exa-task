@@ -534,11 +534,12 @@ class PeopleGraph:
 
     def inlines(self, c: Constraint) -> bool:
         """Whether a nested plan can be compiled into the outer query (all graph, no text search);
-        otherwise the pipeline executes it first and passes its ids."""
+        otherwise the pipeline executes it first and passes its ids. Soft text facts count too: inlining
+        would drop them ("companies founded by ex-Google engineers" must still look at "engineer")."""
         return c.where is not None and not c.where.text_query and all(
             (spec := CATALOG.get(x.field)) is not None and spec.backend.value == "graph"
             and (x.where is None or x.resolved is not None or self.inlines(x))
-            for x in c.where.constraints if x.required or x.negate)
+            for x in c.where.constraints)
 
     def find(self, target: str, constraints: Sequence[Constraint], limit: int) -> list[GraphHit]:
         if target == COMPANY:

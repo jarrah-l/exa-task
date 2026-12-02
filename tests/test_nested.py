@@ -155,3 +155,13 @@ def test_nested_plans_become_preludes_that_anchor_the_outer_match():
     assert lines[0].startswith("CALL () {") and lines[1].startswith("CALL (k_")  # innermost first
     assert re.search(r"c0\.key IN k_\d+", cypher)  # the outer MATCH starts from the collected keys
     assert all(re.search(r"WITH p, k_\d+, k_\d+", x) for x in lines if x.startswith("WITH p"))
+
+
+def test_nested_plans_with_any_text_fact_are_executed_not_inlined():
+    from peoplesearch.domain.people.graph import PeopleGraph
+
+    sub = QueryPlan(query="q", target=PERSON, constraints=[
+        Constraint(field="employer", op=Op.IN, value=["Google"], resolved=["9"], temporal=Temporal.FORMER),
+        Constraint(field="title", op=Op.MATCH, value=["engineer"], required=False),
+    ])
+    assert not PeopleGraph(None).inlines(Constraint(field="employee", op=Op.WHERE, value=[], where=sub))
