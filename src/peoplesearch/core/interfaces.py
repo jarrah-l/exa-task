@@ -79,8 +79,17 @@ class TextStore(Protocol):
 class Scorer(Protocol):
     """Scores how well each document answers a query (e.g. a cross-encoder reranker)."""
 
-    async def score(self, query: str, documents: list[str]) -> list[float]:
+    async def score(self, query: str, documents: list[str]) -> Scored | list[float]:
         """One score per document, in input order; higher is better. Raises on failure."""
+
+
+@dataclass
+class Scored:
+    """A scorer's answer: one score per document, in input order, plus what the call cost."""
+
+    scores: list[float]
+    cost_usd: float | None = None  # as reported by the provider; None if unknown
+    cached: int = 0  # how many scores came from a cache rather than the provider
 
 
 class Embedder(Protocol):
