@@ -68,8 +68,6 @@ class Settings(BaseSettings):
     tag_max_share: float | None = None
     # Fusion bonus per satisfied soft constraint, in RRF units (core.ranking.RankWeights.soft_match).
     soft_match_weight: float = 0.5
-    # Experiment: TAGS constraints (industry concepts) rank instead of filtering.
-    soft_tags: bool = False
     # Latency: embed the raw query (started while the LLM parses) for vector search, not the plan's text.
     vector_from_query: bool = False
     # Latency: run text search on the raw query while the LLM parses, and reuse it when the plan allows.
