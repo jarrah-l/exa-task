@@ -110,10 +110,10 @@ class SearchPipeline:
         t_resolve = time.perf_counter()
         trace.record("resolve", plan=plan.model_dump(mode="json"))
         ex = route(plan, self.domain.catalog, backends)
-        if ex.text_query:
-            # The vector half embeds the raw query, which was prefetched while the LLM parsed, instead of
-            # the plan's text query, which could only be embedded after it.
-            ex.vector_text = query
+        # The vector half embeds the raw query, which was prefetched while the LLM parsed, instead of
+        # the plan's text query, which could only be embedded after it. Set even without a text query,
+        # so a failed graph search can fall back to searching it.
+        ex.vector_text = query
         if self.concept_text_mode and ex.text_query and not ex.text_is_free and ex.text_mode == "hybrid":
             ex.text_mode = self.concept_text_mode
         ex.notes.extend(self._coverage_notes(plan))
