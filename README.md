@@ -66,7 +66,7 @@ query ─► parse ─────► resolve ──────────► 
 The pipeline holds no hand-written vocabulary. The LLM says what the user means, in their words; the
 data says which values exist; how a concept is matched depends only on the field's kind.
 
-1. **Parse** (`core/parsing.py`, `domain/people/fallback_parser.py`). The LLM parser races a fallback
+1. **Parse** (`core/parsing.py`, `core/fallback_parser.py`). The LLM parser races a fallback
    that only spots company and school names known to the corpus and searches the rest of the query
    semantically. The LLM plan is used if it arrives within `PS_LLM_DEADLINE_MS` (650 ms). Late answers
    still fill a cache. The prompt is generated from the catalog: fields grouped by kind, closed-set
@@ -99,17 +99,23 @@ Each result carries graph facts and text snippets as evidence, ready for a later
 
 ```
 src/peoplesearch/
-  core/            generic pipeline: plan, catalog, routing, executor, ranking, parsing (no corpus knowledge)
-  infra/           LanceDB hybrid store, Neo4j client, embedders
-  domain/people/   everything specific to this corpus: schema.toml (entity types and fields), vocab, normalisation,
-                   graph schema + Cypher compiler, gazetteer, fallback parser, ingest,
-                   prompt.toml (parser guidance, per-kind notes, worked examples: data, not code)
+  core/            generic pipeline: plan, catalog, graph model, routing, executor, ranking, parsing, gazetteer,
+                   entity resolution, fallback parser, record mapping (no corpus knowledge)
+  infra/           LanceDB hybrid store, Neo4j client and generic Cypher compiler, embedders
+  domain/people/   data files only, everything specific to this corpus:
+                     schema.toml  entity types, fields, graph model (nodes, relationships, scopes, how each
+                                  field is tested in the graph) and evidence cards
+                     ingest.toml  how raw records become nodes, relationships and text chunks (JMESPath)
+                     names.toml   name and place normalisation
+                     prompt.toml  parser guidance, per-kind notes, worked examples
   api/             FastAPI app
   app.py           composition root (the only place concrete implementations are chosen)
+  domains.py, ingest.py  wiring a domain directory to the stores; PS_DOMAIN_DIR picks another domain
 ```
 
-To add a filterable attribute: add a `[[fields]]` entry (with its `kind`) to `domain/people/schema.toml` and a
-condition to `CONDITIONS` in `domain/people/graph.py`. The LLM prompt picks it up from the catalog automatically.
+To add a filterable attribute: add a `[[fields]]` entry (with its `kind` and `graph` mapping) to
+`domain/people/schema.toml`, and the property to `ingest.toml` if it is new. No code changes; the LLM prompt
+picks it up from the catalog automatically.
 
 ## Configuration
 
