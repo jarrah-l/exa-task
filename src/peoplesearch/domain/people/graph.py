@@ -246,7 +246,26 @@ def _employee_match(c: Constraint, company: str, P: _Params, person: str,
     for ic in bound:
         conds += [x for x in (_temporal(ic.temporal, v), CONDITIONS[ic.field](ic, v, P)) if x]
     conds += [x for x in [_temporal(c.temporal, v)] if x]
+    conds += _elsewhere(c, company, P)
     return f"({company})<-[{w}:WORKED_AT]-({person}:Person)", " AND ".join(conds) or "true"
+
+
+def _elsewhere(c: Constraint, company: str, P: _Params) -> list[str]:
+    """Keep the linking company apart from the companies the nested plan's own jobs are at.
+
+    "Startups founded by ex-Chime people" links a company to someone whose *other* job was at Chime;
+    without this, Chime links to itself through any of its own staff (the same job read twice).
+    """
+    out = []
+    for ic in c.where.constraints if c.where is not None else []:
+        spec = CATALOG.get(ic.field)
+        if not (ic.required and not ic.negate and _scope_of(ic) == JOB and spec.links == COMPANY):
+            continue
+        if id(ic) in P.list_of:
+            out.append(f"NOT {company}.key IN {P.list_of[id(ic)]}")
+        elif ic.resolved:
+            out.append(f"NOT {company}.key IN {P(ic.resolved)}")
+    return out
 
 
 def _entity_conds(target: str, constraints: Sequence[Constraint], var: str, P: _Params) -> list[str]:

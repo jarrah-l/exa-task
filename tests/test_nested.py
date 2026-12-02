@@ -176,3 +176,14 @@ def test_nested_results_carry_the_chain_and_rank_by_link_count():
     company.constraints[0].where.constraints[1].resolved = ["9"]
     cypher, _ = compile_company_query(company.constraints, 10)
     assert "AS chain" in cypher and "links DESC" in cypher
+
+
+
+def test_linking_company_is_not_the_nested_plans_own_employer():
+    # "companies founded by ex-Apple people": Apple must not qualify through its own staff.
+    ex_apple = QueryPlan(query="q", target=PERSON, constraints=[
+        Constraint(field="employer", op=Op.IN, value=["Apple"], resolved=["9"], temporal=Temporal.FORMER)])
+    link = Constraint(field="employee", op=Op.WHERE, value=[], where=ex_apple)
+    cypher, params = compile_company_query([link], 10)
+    keys = [k for k, v in params.items() if v == ["9"]]
+    assert any(re.search(rf"NOT \w+\.key IN \${k}\b", cypher) for k in keys)
