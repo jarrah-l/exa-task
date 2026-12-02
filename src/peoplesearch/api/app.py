@@ -12,6 +12,7 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
+from starlette.concurrency import run_in_threadpool
 
 from peoplesearch.app import build_pipeline, warm_graph_from_cache
 from peoplesearch.config import get_settings
@@ -70,6 +71,19 @@ async def search(
     return await state["pipeline"].search(q, k or state["settings"].default_k, target=type, backends=chosen,
                                            debug=debug, verify=verify, hints=hints, rerank=overrides,
                                            deadline_ms=deadline_ms)
+
+
+@app.get("/record")
+async def record(type: str = Query(..., description="entity type"), id: str = Query(..., description="entity id")) -> dict:
+    """Everything the text store holds for one entity: its profile and every related record, as indexed."""
+    domain = state["pipeline"].domain
+    if type not in domain.entities:
+        raise HTTPException(status_code=404, detail=f"unknown type {type!r}")
+    entity = domain.entities[type]
+    hits = await run_in_threadpool(domain.text.fetch, entity.collection, [id])
+    return {"id": id, "type": type, "chunks": [
+        {"chunk_id": h.chunk_id, "text": h.text, **{k: v for k, v in h.meta.items() if v not in (None, "")}}
+        for h in sorted(hits, key=lambda h: h.chunk_id)]}
 
 
 @app.get("/health")
