@@ -1,4 +1,4 @@
-"""Unit tests that need no databases: fallback parser, prompt rendering, LLM-output validation, routing, fusion, Cypher compilation."""
+"""Unit tests that need no databases: raw-query fallback, prompt rendering, LLM-output validation, routing, fusion, Cypher compilation."""
 
 import asyncio
 
@@ -6,61 +6,27 @@ import pytest
 
 from peoplesearch.core.domain import Domain
 from peoplesearch.core.interfaces import GraphHit, TextHit
-from peoplesearch.core.parsing import SpeculativeParser, validate_plan
+from peoplesearch.core.parsing import RawQueryParser, SpeculativeParser, validate_plan
 from peoplesearch.core.plan import Constraint, Op, QueryPlan, Temporal
 from peoplesearch.core.ranking import fuse
 from peoplesearch.core.routing import route
 from peoplesearch.domain.people.catalog import CATALOG, ENTITIES
-from peoplesearch.domain.people.gazetteer import Gazetteer
 from peoplesearch.domain.people.graph import compile_person_query
-from peoplesearch.domain.people.fallback_parser import FallbackParser
-
-
-@pytest.fixture(scope="module")
-def parser() -> FallbackParser:
-    gaz = Gazetteer(
-        companies={"google": [("1", 20)], "openai": [("2", 70)], "salesforce": [("3", 130)],
-                   "harness": [("4", 1)], "yahoo": [("5", 3)], "new relic": [("6", 12)]},
-        schools={"stanford": [("stanford university", 200)], "berkeley": [("uc berkeley", 300)]},
-        places={"san francisco", "berlin", "seattle"},
-        display={"1": "Google", "2": "OpenAI", "3": "Salesforce", "stanford university": "Stanford University"},
-    )
-    return FallbackParser(gaz)
 
 
 def fields(plan: QueryPlan) -> dict[str, Constraint]:
     return {c.field: c for c in plan.constraints}
 
 
-def test_fallback_spots_known_company_and_keeps_whole_query_as_text(parser):
-    plan = parser.parse_sync("engineers who worked at openai")
-    assert fields(plan)["employer"].resolved == ["2"]
-    assert plan.text_query == "engineers who worked at openai" and plan.target == "person"
-
-
-def test_fallback_spots_school_and_multiword_names(parser):
-    f = fields(parser.parse_sync("new relic people who studied at stanford"))
-    assert f["employer"].resolved == ["6"] and f["school"].resolved == ["stanford university"]
-
-
-def test_fallback_ignores_rare_one_word_names(parser):
-    # "harness" is a company in the gazetteer but a barely-known one, and here just a verb.
-    assert not fields(parser.parse_sync("engineers who harness llms"))
-
-
-def test_fallback_uses_company_field_for_company_target(parser):
-    plan = parser.parse_sync("companies like google", target="company")
-    assert plan.target == "company" and fields(plan)["company"].resolved == ["1"]
-    assert "school" not in fields(parser.parse_sync("stanford", target="company"))
-
-
-def test_fallback_on_empty_query(parser):
-    plan = parser.parse_sync("   ")
-    assert plan.constraints == [] and plan.text_query is None
+def test_raw_query_parser_keeps_the_whole_query_as_text():
+    plan = asyncio.run(RawQueryParser("person").parse("engineers who worked at openai"))
+    assert plan.constraints == [] and plan.text_query == "engineers who worked at openai" and plan.target == "person"
+    assert asyncio.run(RawQueryParser("person").parse("   ")).text_query is None
+    assert asyncio.run(RawQueryParser("person").parse("acme", "company")).target == "company"
 
 
 def _domain() -> Domain:
-    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, fallback_parser=None, resolver=None)
+    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, resolver=None)
 
 
 def test_validate_plan_drops_invalid_llm_output():
@@ -159,7 +125,7 @@ def test_closed_values_come_from_field_stats_when_present():
 def _prompt_domain(**kw) -> Domain:
     from peoplesearch.domain.people import PROMPT
 
-    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, fallback_parser=None, resolver=None,
+    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, resolver=None,
                   llm_guidance=PROMPT.guidance, llm_examples=PROMPT.examples, llm_kind_notes=PROMPT.kind_notes, **kw)
 
 

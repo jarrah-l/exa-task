@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     llm_api_key: str | None = None
     # The key is read from this file when llm_api_key is unset, so it never has to live in env/config.
     llm_api_key_file: Path | None = Path("/Users/work_trial/query_router/open_router_key")
-    # How long the pipeline waits for the LLM plan before falling back to the rule-based plan.
+    # How long the pipeline waits for the LLM plan before searching the whole query as text instead.
     llm_deadline_ms: int = 650
 
     # --- verification: a cross-encoder rescoring the fused top candidates against the query ---

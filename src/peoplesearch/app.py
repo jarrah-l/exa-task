@@ -10,7 +10,7 @@ import logging
 from peoplesearch.config import Settings
 from peoplesearch.core.backends import Backends
 from peoplesearch.core.executor import Executor
-from peoplesearch.core.parsing import LLMParser, SpeculativeParser
+from peoplesearch.core.parsing import LLMParser, RawQueryParser, SpeculativeParser
 from peoplesearch.core.pipeline import SearchPipeline
 from peoplesearch.core.ranking import RankWeights
 from peoplesearch.core.target import TargetChooser
@@ -39,7 +39,7 @@ def make_stores(settings: Settings) -> tuple[Neo4jClient, LanceTextStore]:
 def make_llm_parser(settings: Settings, domain) -> LLMParser | None:
     key = settings.resolved_llm_key()
     if not settings.llm_enabled or not key:
-        log.warning("LLM parser disabled (no API key found); using rule-based parsing only")
+        log.warning("LLM parser disabled (no API key found); searching every query as plain text")
         return None
     from openai import AsyncOpenAI
 
@@ -104,7 +104,7 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
             domain.text.prefetch([text_query])
 
     chooser = TargetChooser({e.name: e.description for e in domain.entities.values()}, domain.text.embed_queries)
-    parser = SpeculativeParser(domain.fallback_parser, make_llm_parser(settings, domain), settings.llm_deadline_ms,
+    parser = SpeculativeParser(RawQueryParser(domain.default_target), make_llm_parser(settings, domain), settings.llm_deadline_ms,
                                on_fast_plan=warm_text_query, choose_target=chooser.choose)
     executor = Executor(domain, max_graph_candidates=settings.max_graph_candidates,
                         weights=RankWeights(soft_match=settings.soft_match_weight))

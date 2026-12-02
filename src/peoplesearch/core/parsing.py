@@ -317,10 +317,24 @@ def _log_late_failure(task: asyncio.Task) -> None:
         log.warning("late LLM parse failed, so its plan was not cached: %r", task.exception())
 
 
+class RawQueryParser:
+    """The plan used when the LLM parser is unavailable, fails or is late: no constraints, the whole query
+    as text. Nothing is interpreted, so nothing can be misread; hybrid search and the verifier do the rest."""
+
+    name = "raw"
+
+    def __init__(self, default_target: str):
+        self.default_target = default_target
+
+    async def parse(self, query: str, target: str | None = None) -> QueryPlan:
+        return QueryPlan(query=query, target=target or self.default_target, parser=self.name,
+                         text_query=query.strip() or None)
+
+
 class SpeculativeParser:
     """Runs the fallback parser and the LLM parser together; uses the LLM plan if it lands in time.
 
-    The fallback plan is always available within milliseconds, which bounds latency. A late LLM call is
+    The fallback plan is always available at once, which bounds latency. A late LLM call is
     *not* cancelled: it finishes in the background and fills the LLM cache, so a repeated query gets
     the better plan.
     """
@@ -333,7 +347,7 @@ class SpeculativeParser:
         self.fast = fast
         self.slow = slow
         self.deadline = deadline_ms / 1000
-        # Called with the rule plan while the LLM is still thinking, e.g. to start embedding its text
+        # Called with the fallback plan while the LLM is still thinking, e.g. to start embedding its text
         # query. The LLM plan usually asks for the same text, so its search then finds it ready.
         self.on_fast_plan = on_fast_plan
         self._background: set[asyncio.Task] = set()
@@ -344,14 +358,14 @@ class SpeculativeParser:
     async def parse(self, query: str, target: str | None = None, hints: str | None = None) -> QueryPlan:
         if self.slow is None:
             plan = await self.fast.parse(query, target)
-            trace.record("parse.rules", plan=plan.model_dump(mode="json"))
+            trace.record("parse.fallback", plan=plan.model_dump(mode="json"))
             trace.record("parse.llm", status="disabled")
             return plan
         t0 = time.perf_counter()
         slow_call = self.slow.parse(query, target, hints=hints) if hints else self.slow.parse(query, target)
         slow_task = asyncio.create_task(slow_call)
         fast_plan = await self.fast.parse(query, target)
-        trace.record("parse.rules", plan=fast_plan.model_dump(mode="json"),
+        trace.record("parse.fallback", plan=fast_plan.model_dump(mode="json"),
                      ms=round((time.perf_counter() - t0) * 1000, 1))
         if self.on_fast_plan:
             self.on_fast_plan(fast_plan)
@@ -364,14 +378,14 @@ class SpeculativeParser:
         if slow_task in done:
             log.warning("LLM parse failed: %s", slow_task.exception())
             trace.record("parse.llm", status="failed", error=repr(slow_task.exception()), ms=llm_ms)
-            fast_plan.notes.append("LLM parser failed; used rule-based plan")
+            fast_plan.notes.append("LLM parser failed; searched the whole query as text")
         else:
             trace.record("parse.llm", status="missed deadline", ms=llm_ms,
                          hint="still running in the background; repeat the query to get its (cached) plan")
             self._background.add(slow_task)
             slow_task.add_done_callback(self._background.discard)
             slow_task.add_done_callback(_log_late_failure)
-            fast_plan.notes.append(f"LLM parser missed the {int(self.deadline * 1000)} ms deadline; used rule-based plan")
+            fast_plan.notes.append(f"LLM parser missed the {int(self.deadline * 1000)} ms deadline; searched the whole query as text")
         return await self._retarget(fast_plan, query, target)
 
     async def _retarget(self, plan: QueryPlan, query: str, target: str | None) -> QueryPlan:

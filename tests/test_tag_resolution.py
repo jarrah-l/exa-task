@@ -123,7 +123,7 @@ def test_pipeline_runs_tag_resolution(tmp_path):
             return plan
 
     domain = Domain(name="d", catalog=CATALOG, entities={}, default_target="person", graph=None, text=None,
-                    fallback_parser=None, resolver=Res())
+                    resolver=Res())
     resp = asyncio.run(SearchPipeline(domain, Parser(), Exec(), tags=resolver).search("q"))
     assert resp.plan.constraints[0].resolved == ["pizza", "robotics"] and len(embed.calls) == 1
 
@@ -175,7 +175,7 @@ def test_hints_list_values_per_field_for_the_target_and_reach_the_parser(tmp_pat
             from peoplesearch.core.executor import ExecutionResult
             return ExecutionResult(results=[], notes=[], timings_ms={})
 
-    domain = Domain("t", CATALOG, {}, "person", graph=None, text=None, fallback_parser=None,
+    domain = Domain("t", CATALOG, {}, "person", graph=None, text=None,
                     resolver=type("R", (), {"resolve": staticmethod(lambda p: p)})())
     pipe = SearchPipeline(domain, Parser(), Exec(), tags=resolver)
     asyncio.run(pipe.search("ai people", hints=True))
