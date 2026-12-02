@@ -216,17 +216,18 @@ def test_siblings_and_share_come_from_value_co_occurrence(tmp_path):
 
     class Embed:
         def embed(self, texts):
-            return np.stack([_unit(dict(VALUES)[t]) for t in texts])
+            return np.stack([_unit(dict(VALUES).get(t, [0.3, 0.3, 0.3])) for t in texts])
 
-    # Records: three carry ai (two also machine learning), one carries only machine learning, and
-    # robotics mostly sits elsewhere.
-    carriers = [["ai", "machine learning"], ["ai", "machine learning"], ["ai", "robotics"], ["machine learning"],
-                ["robotics"], ["robotics"], ["pizza"], ["fintech"]]
+    # Twelve records carry ai, ten of them also machine learning; machine learning appears once more alone.
+    # robotics mostly sits elsewhere, and "word processor" sits on a single ai record: a full overlap on
+    # one record is no evidence of kinship.
+    carriers = ([["ai", "machine learning"]] * 10 + [["ai", "robotics"], ["ai", "word processor"], ["machine learning"]]
+                + [["robotics"]] * 3 + [["pizza"], ["fintech"]])
     counts = Counter(v for vs in carriers for v in vs)
     write_vocabulary("company_tags", counts, Embed(), tmp_path / "vocab", carriers=carriers)
     vocab = VocabIndex.for_index_dir(tmp_path, "company_tags")
-    assert vocab.share("ai") == 3 / 8
-    assert vocab.siblings(["ai"], 0.5, 10) == ["machine learning"]  # 2 of its 3 carriers carry ai; robotics 1 of 3
+    assert vocab.share("ai") == 12 / 18
+    assert vocab.siblings(["ai"], 0.5, 10) == ["machine learning"]
 
     resolver = TagResolver(CATALOG, {"company_tags": vocab}, FakeEmbed(), tau=0.99, sibling_share=0.5, max_share=0.2)
     plan = resolver.resolve(_plan(("employer_industry", ["ai"])))
