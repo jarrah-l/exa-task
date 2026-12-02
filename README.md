@@ -42,14 +42,14 @@ The response contains `results` (each with `id`, `type`, `score`, `display`, `ev
 
 ### Debugging UI
 
-Open <http://localhost:8000/> for a single-page UI over `/search?debug=true`. It shows the rule and
-LLM parsers' plans side by side, the resolved plan, routing, expansions, the Cypher sent to Neo4j,
+Open <http://localhost:8000/> for a single-page UI over `/search?debug=true`. It shows the fallback and
+LLM plans side by side, the resolved plan, routing, expansions, the Cypher sent to Neo4j,
 each retrieval list before fusion (graph, vector, lexical and LanceDB's hybrid RRF), the fused
 ranking with its score breakdown and source ranks, and the final results with evidence. Hovering a
 row highlights that entity in every list. The query and settings live in the URL, so a view can be
 shared or reloaded.
 
-The trace is a list of `{stage, at_ms, ...}` events (`parse.rules`, `parse.llm`, `resolve`, `route`,
+The trace is a list of `{stage, at_ms, ...}` events (`parse.fallback`, `parse.llm`, `resolve`, `route`,
 `expand`, `graph.cypher`, `graph`, `text`, `fuse`, `names`) recorded through `core/trace.py`.
 Recording is a no-op unless `debug=true`. In debug mode each hybrid text search is re-run as
 vector-only and lexical-only to expose both halves; that extra time is reported as `debug_extra_ms`.
@@ -101,7 +101,7 @@ src/peoplesearch/
   core/            generic pipeline: plan, catalog, routing, executor, ranking, parsing (no corpus knowledge)
   infra/           LanceDB hybrid store, Neo4j client, embedders
   domain/people/   everything specific to this corpus: schema.toml (entity types and fields), vocab, normalisation,
-                   graph schema + Cypher compiler, gazetteer, fallback parser, ingest,
+                   graph schema + Cypher compiler, gazetteer, ingest,
                    prompt.toml (parser guidance, per-kind notes, worked examples: data, not code)
   api/             FastAPI app
   app.py           composition root (the only place concrete implementations are chosen)
