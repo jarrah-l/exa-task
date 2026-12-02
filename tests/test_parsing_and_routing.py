@@ -10,22 +10,18 @@ from peoplesearch.core.parsing import SpeculativeParser, validate_plan
 from peoplesearch.core.plan import Constraint, Op, QueryPlan, Temporal
 from peoplesearch.core.ranking import fuse
 from peoplesearch.core.routing import route
-from peoplesearch.domain.people.catalog import CATALOG, ENTITIES
-from peoplesearch.domain.people.gazetteer import Gazetteer
-from peoplesearch.domain.people.graph import compile_person_query
-from peoplesearch.domain.people.fallback_parser import FallbackParser
+from peoplesearch.core.fallback_parser import FallbackParser
+from people_domain import CATALOG, CONFIG, ENTITIES, compile_person_query, fallback_parser, gazetteer
 
 
 @pytest.fixture(scope="module")
 def parser() -> FallbackParser:
-    gaz = Gazetteer(
+    gaz = gazetteer(
         companies={"google": [("1", 20)], "openai": [("2", 70)], "salesforce": [("3", 130)],
                    "harness": [("4", 1)], "yahoo": [("5", 3)], "new relic": [("6", 12)]},
         schools={"stanford": [("stanford university", 200)], "berkeley": [("uc berkeley", 300)]},
-        places={"san francisco", "berlin", "seattle"},
-        display={"1": "Google", "2": "OpenAI", "3": "Salesforce", "stanford university": "Stanford University"},
     )
-    return FallbackParser(gaz)
+    return fallback_parser(gaz)
 
 
 def fields(plan: QueryPlan) -> dict[str, Constraint]:
@@ -153,7 +149,7 @@ def test_closed_values_come_from_field_stats_when_present():
 
 
 def _prompt_domain(**kw) -> Domain:
-    from peoplesearch.domain.people import PROMPT
+    from people_domain import PROMPT
 
     return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, fallback_parser=None, resolver=None,
                   llm_guidance=PROMPT.guidance, llm_examples=PROMPT.examples, llm_kind_notes=PROMPT.kind_notes, **kw)
@@ -185,8 +181,9 @@ def test_prompt_uses_field_stats_and_has_no_vocabulary_patches():
 
 
 def test_role_search_stays_on_the_matched_employer():
-    from peoplesearch.domain.people.text_filters import scoped_text_filter
+    from peoplesearch.core.text_scope import scoped_text_filter as make_filter
 
+    scoped_text_filter = make_filter(ENTITIES, CONFIG.schema.graph, CATALOG)
     at_x = Constraint(field="employer", op=Op.IN, value=["X"], resolved=["1", "n:x"], temporal=Temporal.CURRENT)
     assert scoped_text_filter("person", "current", [at_x]) == "company_key IN ('1', 'n:x')"
     assert scoped_text_filter("person", "former", [at_x]) is None  # different job
@@ -237,7 +234,7 @@ def test_llm_replies_persist_across_instances(tmp_path):
     from types import SimpleNamespace
 
     from peoplesearch.core.parsing import LLMParser
-    from peoplesearch.domain.people.catalog import CATALOG
+    from people_domain import CATALOG
     from peoplesearch.infra.disk_cache import DiskCache
 
     calls = []
@@ -328,7 +325,7 @@ def test_core_prompt_text_names_no_domain_words():
 
 def test_schema_file_loads_and_rejects_unknown_targets(tmp_path):
     from peoplesearch.core.schema_config import Schema
-    from peoplesearch.domain.people.catalog import SCHEMA
+    from people_domain import SCHEMA
 
     assert SCHEMA.default_target == "person" and SCHEMA.catalog.get("employer_industry").vocab == "company_tags"
     assert SCHEMA.catalog.get("similar_company").expansion.rewrite_to == {"person": "employer", "company": "company"}

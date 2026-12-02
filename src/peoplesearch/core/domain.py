@@ -1,7 +1,8 @@
 """A ``Domain`` bundles everything corpus-specific the generic pipeline needs.
 
 The core (routing, execution, ranking, LLM parsing) only talks to this bundle. Supporting a new
-corpus, or new entity types, means writing a new domain package, not touching the core.
+corpus, or new entity types, means writing a new domain directory of data files (``core.domain_config``),
+not code.
 """
 
 from __future__ import annotations
@@ -27,6 +28,9 @@ class EntitySpec:
     # Temporal value ("current", "past", "former"). Lets a phrase searched as text match the entity's
     # *current* related record rather than any it ever had.
     temporal_where: dict[str, str] = field(default_factory=dict)
+    # Scope -> the column of the collection's chunks holding the key of the node at that scope's other
+    # end (a job chunk's employer), so a phrase can be searched within the records a graph filter chose.
+    chunk_links: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

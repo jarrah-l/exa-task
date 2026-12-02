@@ -11,10 +11,7 @@ from peoplesearch.core.executor import Executor
 from peoplesearch.core.interfaces import GraphHit
 from peoplesearch.core.parsing import SpeculativeParser
 from peoplesearch.core.pipeline import SearchPipeline
-from peoplesearch.domain.people.catalog import CATALOG, ENTITIES, PERSON
-from peoplesearch.domain.people.gazetteer import Gazetteer
-from peoplesearch.domain.people.resolver import PeopleResolver
-from peoplesearch.domain.people.fallback_parser import FallbackParser
+from people_domain import CATALOG, ENTITIES, PERSON, fallback_parser, gazetteer, make_resolver
 from peoplesearch.infra.lance_store import LanceTextStore
 
 PEOPLE = {
@@ -66,9 +63,9 @@ def pipeline(tmp_path_factory) -> SearchPipeline:
          "is_current": True, "company_key": "1"}
         for pid, (name, body) in PEOPLE.items()
     ])
-    gaz = Gazetteer(companies={"google": [("1", 20)]}, schools={}, places={"berlin"}, display={"1": "Google"})
+    gaz = gazetteer(companies={"google": [("1", 20)]})
     domain = Domain(name="people", catalog=CATALOG, entities=ENTITIES, default_target=PERSON, graph=StubGraph(),
-                    text=text, fallback_parser=FallbackParser(gaz), resolver=PeopleResolver(gaz))
+                    text=text, fallback_parser=fallback_parser(gaz), resolver=make_resolver(gaz))
     parser = SpeculativeParser(domain.fallback_parser, NoLLM(), deadline_ms=20)
     return SearchPipeline(domain, parser, Executor(domain))
 

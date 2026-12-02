@@ -1,18 +1,16 @@
-"""Ingest-time artifacts: company tags, value vocabularies, field statistics, years_experience."""
+"""Ingest-time artifacts: config-driven record mapping, value vocabularies, field statistics, years_experience."""
 
 import json
 from collections import Counter
 
 import numpy as np
 
+from peoplesearch.core.ingest import stats
+from peoplesearch.core.ingest.mapping import GraphData, Values, _props
 from peoplesearch.core.plan import Constraint, Op
 from peoplesearch.core.vocab_build import write_vocabulary
-from peoplesearch.domain.people import coverage
-from peoplesearch.domain.people.catalog import CATALOG
-from peoplesearch.domain.people.graph import compile_person_query
-from peoplesearch.domain.people.ingest import vocabularies
-from peoplesearch.domain.people.ingest.records import (
-    Corpus, _company_from_record, _stub_from_position, company_tags)
+from peoplesearch.ingest import build_vocabularies
+from people_domain import CATALOG, CONFIG, SCHEMA, compile_person_query
 
 
 class FakeEmbedder:
@@ -26,37 +24,57 @@ class FakeEmbedder:
         return np.array([[len(t) + 1.0, sum(map(ord, t)) % 7 + 1.0, 3.0] for t in texts])
 
 
-def test_company_tags_are_folded_deduplicated_and_ordered():
-    assert company_tags("Software Development", ["software development", "ai ml", "saas"]) == [
-        "software development", "ai ml", "saas"]
-    assert company_tags(None, ["x"]) == ["x"]
+def _values() -> Values:
+    classifiers = {n: [(tuple(r["words"]), r["value"]) for r in c["rules"]]
+                   for n, c in CONFIG.ingest["classifiers"].items()}
+    return Values(CONFIG.names, classifiers)
 
 
-def test_company_and_stub_records_carry_tags():
-    corp = _company_from_record({"company_id": 1, "company_name": "A", "industry": "Insurance",
-                                 "categories_and_keywords": ["Health Insurance", "insurance"]})
-    assert corp["tags"] == ["insurance", "health insurance"] and corp["categories"] == ["health insurance", "insurance"]
-    stub = _stub_from_position("2", {"company_name": "B", "company_industry": "Banking",
-                                     "company_categories_and_keywords": ["FinTech", 5]})
-    assert stub["tags"] == ["banking", "fintech"]
+def _source(node: str) -> dict:
+    return next(s for s in CONFIG.ingest["sources"] if s["node"] == node)
 
 
-def _corpus() -> Corpus:
-    c = Corpus()
-    c.companies = {
+def test_company_records_carry_folded_deduplicated_ordered_tags():
+    row = _props(_values(), _source("company")["properties"],
+                 {"company_id": "1", "company_name": "Acme, Inc.", "industry": "Insurance",
+                  "categories_and_keywords": ["Health Insurance", "insurance"], "is_public": "1",
+                  "funding_rounds": [{"amount_raised": 5, "amount_raised_currency": "USD"},
+                                     {"amount_raised": 7, "amount_raised_currency": "EUR"}, {"amount_raised": 1}]})
+    assert row["key"] == "1" and row["name_norm"] == "acme" and row["is_public"] is True
+    assert row["tags"] == ["insurance", "health insurance"] and row["categories"] == ["health insurance", "insurance"]
+    assert row["total_funding"] == 6.0 and row["revenue"] is None
+
+
+def test_stub_employers_come_from_the_position_snapshot():
+    job = _source("person")["relationships"][0]
+    stub = _props(_values(), job["create_far"], {"_to": "2", "company_name": "B", "company_industry": "Banking",
+                                                 "company_categories_and_keywords": ["FinTech", 5]})
+    assert stub["key"] == "2" and stub["tags"] == ["banking", "fintech"] and stub["in_corpus"] is False
+
+
+def test_title_fills_a_missing_seniority():
+    job = _source("person")["relationships"][0]
+    row = _props(_values(), job["properties"], {"position_title": "Co-Founder & CTO"})
+    assert row["seniority"] == "C-Level" and row["title_norm"] == " co founder & cto "
+
+
+def _data() -> GraphData:
+    d = GraphData()
+    d.nodes["company"] = {
         "1": {"key": "1", "in_corpus": True, "tags": ["insurance", "health"], "employees": 100,
               "founded_year": 1990, "total_funding": None, "revenue": None},
         "2": {"key": "2", "in_corpus": False, "tags": ["insurance", "banking"], "employees": 300,
               "founded_year": None, "total_funding": None, "revenue": None},
     }
-    c.people = [{"id": "p1", "total_months": 120}, {"id": "p2", "total_months": 24}, {"id": "p3", "total_months": None}]
-    c.positions = [{"seniority": "Senior", "function": "Engineering"}, {"seniority": "Senior", "function": None}]
-    return c
+    d.nodes["person"] = {"p1": {"id": "p1", "total_months": 120}, "p2": {"id": "p2", "total_months": 24},
+                         "p3": {"id": "p3", "total_months": None}}
+    d.links["job"] = [{"seniority": "Senior", "function": "Engineering"}, {"seniority": "Senior", "function": None}]
+    return d
 
 
 def test_vocabulary_files_match_in_order_counts_and_norm(tmp_path):
     emb = FakeEmbedder()
-    sizes = vocabularies.build_all(_corpus(), CATALOG, emb, tmp_path)
+    sizes = build_vocabularies(_data(), CONFIG, emb, tmp_path)
     assert sizes == {"company_tags": 3}
     values = json.loads((tmp_path / "vocab/company_tags.values.json").read_text())
     assert values == [{"value": "banking", "count": 1}, {"value": "health", "count": 1},
@@ -77,13 +95,13 @@ def test_vocabulary_is_embedded_in_chunks(tmp_path):
 
 
 def test_field_stats_shape():
-    stats = coverage.field_stats(_corpus())
-    assert stats["seniority"] == {"values": {"Senior": 2}}
-    assert stats["function"] == {"values": {"Engineering": 1}}
-    yrs = stats["years_experience"]
+    out = stats.field_stats(_data(), CATALOG, SCHEMA.graph)
+    assert out["seniority"] == {"values": {"Senior": 2}}
+    assert out["function"] == {"values": {"Engineering": 1}}
+    yrs = out["years_experience"]
     assert yrs["count"] == 2 and yrs["min"] == 2 and yrs["max"] == 10
     assert set(yrs) == {"count", "min", "max", "p10", "p25", "p50", "p75", "p90"}
-    assert stats["employer_size"]["count"] == 2 and "revenue" not in stats
+    assert out["employer_size"]["count"] == 2 and "revenue" not in out
 
 
 def test_years_experience_is_compiled_in_months():

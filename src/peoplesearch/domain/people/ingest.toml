@@ -1,0 +1,201 @@
+# How the raw corpus becomes graph nodes, relationships and text chunks (read by core/ingest/mapping.py).
+#
+# A value is a JMESPath expression over the source record ("path", or a bare string), optionally followed
+# by named transforms ("then", see core/ingest/mapping.py), or "first" (the first non-empty of several
+# values), "parts" (several values in one list), "const" or "score" (a weighted sum, for priors).
+# While a record is mapped, `_row` holds the properties computed so far, `_owner` the record a relationship
+# row belongs to, `_far` the node it points at and `_index` its running number.
+#
+# Source quirks handled here, so nothing downstream needs to know about them:
+# - scalars arrive as strings ("282", "1"); they are cast.
+# - person_company_edges.csv only covers the 5k in-corpus companies, so employment comes from each
+#   profile's experience list. Employers outside the company file become stub company nodes, filled
+#   from the company snapshot embedded in each position.
+# - positions without a company_id are keyed by normalised name ("n:<name>") so they still join.
+# - active_experience_company_id sometimes disagrees with the position flagged active; the position
+#   flag is trusted.
+
+# A position without a management level gets one from its title: the first rule with a word in the title wins.
+[classifiers.title_seniority]
+rules = [
+  { words = ["ceo", "cto", "cfo", "coo", "cmo", "cio", "ciso", "cpo", "cro", "chief"], value = "C-Level" },
+  { words = ["vice president", "vp", "svp"], value = "President/Vice President" },
+  { words = ["founder", "co founder"], value = "Founder" },
+  { words = ["partner"], value = "Partner" },
+  { words = ["head"], value = "Head" },
+  { words = ["director"], value = "Director" },
+  { words = ["manager"], value = "Manager" },
+  { words = ["senior", "sr"], value = "Senior" },
+  { words = ["intern"], value = "Intern" },
+]
+
+# ---------------------------------------------------------------- companies
+[[sources]]
+files = "companies"  # companies*.jsonl, or inside any zip in the data dir
+node = "company"
+
+[sources.properties]
+key = { path = "company_id", then = ["int", "str"] }
+name = "company_name || ''"
+name_norm = { path = "_row.name", then = ["name:company"] }
+aliases = { then = ["flatten", "name:company", "nonempty", "unique", "sorted"], parts = [
+  "company_name_alias", "company_name", { path = "website_domain", then = ["split:.:0"] }] }
+industry = "industry"
+industry_norm = { path = "industry", then = ["padded"] }
+categories = { path = "categories_and_keywords", then = ["strings", "fold", "first:40"] }
+# One flat label list per company: what the company_tags vocabulary is built from and industry concepts match.
+tags = { parts = [{ path = "_row.industry", then = ["fold"] }, "_row.categories"], then = ["flatten", "nonempty", "unique"] }
+size_range = "size_range"
+employees = { path = "employees_count", then = ["int"] }
+type = "type"
+founded_year = { path = "founded_year", then = ["int"] }
+is_public = "is_public == '1'"
+# Only rounds in USD (or with no currency) add up.
+total_funding = { then = ["sum", "float", "nonzero"], path = "funding_rounds[?(!amount_raised_currency || amount_raised_currency == 'USD') && amount_raised].amount_raised" }
+last_round = "last_funding_round.type"
+revenue = { path = "values(revenue_annual || `{}`)[?annual_revenue].annual_revenue", then = ["float", "max"] }
+hq = "hq_location"
+location_norm = { parts = ["hq_city", "hq_state", "hq_country"], then = ["place"] }
+website = "website"
+in_corpus = { const = true }
+# Tie-break prior for companies: bigger (log headcount) first.
+prior = { score = [{ path = "_row.employees", log = 100000, weight = 1.0 }], clip = false, round = 4 }
+_description = "join(' ', [description, description_enriched][?@])"
+
+# ---------------------------------------------------------------- people
+[[sources]]
+files = "people"
+node = "person"
+# Some profiles appear under several person ids with identical content: keep the first id and record the
+# others on it, so results never show the same person twice but ids still resolve.
+dedupe = { key = { path = "linkedin_url", then = ["strip", "rstrip:/", "lower"] }, into = "duplicate_ids" }
+
+[sources.let]
+experience = { path = "experience || `[]`", then = ["sort_by:order_in_profile"] }
+current = "experience[?active_experience == `1` || active_experience == '1'] | [0]"
+
+[sources.properties]
+id = { path = "id", then = ["str"] }
+name = "full_name"
+headline = "headline"
+title = "current.position_title || active_experience_title"
+company = "current.company_name"
+seniority = { first = ["current.management_level || active_experience_management_level",
+                       { path = "current.position_title || active_experience_title", then = ["classify:title_seniority"] }] }
+function = "current.department || active_experience_department"
+location = "location_full"
+location_norm = { parts = ["location_full", "location_regions"], then = ["flatten", "place"] }
+linkedin_url = "linkedin_url"
+duplicate_ids = { const = [] }
+total_months = { path = "total_experience_duration_months", then = ["int"] }
+# Query-independent tie-breaker in [0, 1]: network size, profile completeness, history depth.
+prior = { round = 4, score = [
+  { path = "connections_count", then = ["int"], log = 500, weight = 0.5 },
+  { path = "summary", weight = 0.25 },
+  { path = "length(experience)", linear = 5, weight = 0.25 }] }
+
+[[sources.relationships]]
+relationship = "job"
+each = "experience"
+to = { first = [{ path = "company_id", then = ["int", "str"] },
+                { path = "company_name", then = ["name:company", "nonempty", "prefix:n:"] }] }
+# Name variants seen in profiles become aliases of an employer that already exists.
+add_to_far = { aliases = { path = "company_name", then = ["name:company"] } }
+
+[sources.relationships.properties]
+title = "position_title || ''"
+title_norm = { path = "_row.title", then = ["padded"] }
+seniority = { first = ["management_level", { path = "_row.title", then = ["classify:title_seniority"] }] }
+function = "department"
+from_year = { path = "date_from_year", then = ["int"] }
+to_year = { path = "date_to_year", then = ["int"] }
+is_current = "active_experience == `1` || active_experience == '1'"
+months = { path = "duration_months", then = ["int"] }
+location = "location"
+
+# An employer missing from the company file: a stub from the snapshot in the position.
+[sources.relationships.create_far]
+key = "_to"
+name = "company_name || ''"
+name_norm = { path = "_row.name", then = ["name:company"] }
+aliases = { parts = ["company_name"], then = ["name:company", "nonempty"] }
+industry = "company_industry"
+industry_norm = { path = "company_industry", then = ["padded"] }
+categories = { path = "company_categories_and_keywords", then = ["strings", "fold", "first:40"] }
+tags = { parts = [{ path = "_row.industry", then = ["fold"] }, "_row.categories"], then = ["flatten", "nonempty", "unique"] }
+size_range = "company_size_range"
+employees = { path = "company_employees_count", then = ["int"] }
+type = "company_type"
+founded_year = { path = "company_founded_year", then = ["int"] }
+is_public = { path = "company_stock_ticker", then = ["bool"] }
+total_funding = "`null`"
+last_round = "`null`"
+revenue = "`null`"
+hq = "company_hq_full_address"
+location_norm = { parts = ["company_hq_city", "company_hq_state", "company_hq_country"], then = ["place"] }
+website = "company_website"
+in_corpus = { const = false }
+prior = { score = [{ path = "_row.employees", log = 100000, weight = 1.0 }], clip = false, round = 4 }
+_description = { const = "" }
+
+[[sources.relationships.chunks]]
+collection = "person_chunks"
+when = "_row.title || description"
+text = "{title|} at {company|}[ ({industry})], {start|?}–{end}. {description|}"
+[sources.relationships.chunks.fields]
+title = "_row.title"
+company = "_far.name"
+industry = "_far.industry"
+start = "_row.from_year"
+end = "(_row.is_current && 'present') || _row.to_year || '?'"
+description = { path = "description", then = ["truncate:1200"] }
+[sources.relationships.chunks.columns]
+chunk_id = "join('', [_owner.id, ':pos:', to_string(_index)])"
+entity_id = "_owner.id"
+kind = "'position'"
+is_current = "_row.is_current"
+company_key = "_to"  # lets a role search stay on the employer the graph matched
+
+[[sources.relationships]]
+relationship = "education"
+each = "education || `[]`"
+to = { path = "institution_name", then = ["fold"] }
+
+[sources.relationships.properties]
+degree = "degree"
+degree_norm = { path = "degree", then = ["padded"] }
+from_year = { path = "date_from_year", then = ["int"] }
+to_year = { path = "date_to_year", then = ["int"] }
+
+[sources.relationships.create_far]
+key = "_to"
+name = "institution_name"
+
+# The profile, as a chunk of the person (written after their position chunks).
+[[sources.chunks]]
+collection = "person_chunks"
+text = "{name|}. {headline|}.[ Currently {title} at {company}.] {summary|}"
+[sources.chunks.fields]
+name = "_row.name"
+headline = "_row.headline"
+title = "_row.title"
+company = "_row.company"
+summary = { path = "summary", then = ["truncate:1500"] }
+[sources.chunks.columns]
+chunk_id = "join('', [_row.id, ':profile'])"
+entity_id = "_row.id"
+kind = "'profile'"
+is_current = "`true`"  # a profile describes the person as they are now
+company_key = "''"
+
+# ---------------------------------------------------------------- text chunks of whole nodes (after all sources)
+[[chunks]]
+node = "company"
+collection = "company_docs"
+join = ". "
+parts = ["_row.name", "_row.industry", "join(', ', _row.categories[:25])", { path = "_row._description", then = ["truncate:1500"] }]
+[chunks.columns]
+chunk_id = "_row.key"
+entity_id = "_row.key"
+name = "_row.name"
+in_corpus = "_row.in_corpus"

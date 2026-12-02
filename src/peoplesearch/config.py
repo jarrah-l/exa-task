@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     # --- data & storage ---------------------------------------------------
     data_dir: Path = Path("data")  # raw corpus files (people*.jsonl, companies*.jsonl)
     index_dir: Path = Path("var/lancedb")  # LanceDB lives on local disk; it is embedded, not a server
+    domain_dir: Path | None = None  # a directory of domain data files; default: the bundled people domain
     # Persistent cache of API results (query embeddings, LLM plans), so reruns never pay twice.
     api_cache_path: Path = Path("var/api_cache.sqlite")
     # Optional groups of equivalent names, e.g. [["Facebook", "Meta"]] (see core/synonyms.py).

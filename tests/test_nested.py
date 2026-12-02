@@ -9,18 +9,15 @@ from peoplesearch.core.interfaces import GraphHit
 from peoplesearch.core.parsing import MAX_NESTING, render_prompt, validate_plan
 from peoplesearch.core.pipeline import SearchPipeline
 from peoplesearch.core.plan import Constraint, Op, QueryPlan, Temporal
-from peoplesearch.domain.people.catalog import CATALOG, COMPANY, ENTITIES, PERSON
-from peoplesearch.domain.people.gazetteer import Gazetteer
-from peoplesearch.domain.people.graph import compile_company_query, compile_person_query
-from peoplesearch.domain.people import PROMPT
-from peoplesearch.domain.people.resolver import PeopleResolver
+from people_domain import (CATALOG, COMPANY, ENTITIES, GRAPH, PERSON, PROMPT, compile_company_query,
+                           compile_person_query, gazetteer, make_resolver)
 
-GAZ = Gazetteer(companies={"apple": [("9", 50)]}, schools={"mit": [("mit", 5)]}, places=set(), display={"9": "Apple"})
+GAZ = gazetteer(companies={"apple": [("9", 50)]}, schools={"mit": [("mit", 5)]})
 
 
 def _domain(graph=None) -> Domain:
     return Domain("t", CATALOG, ENTITIES, PERSON, graph=graph, text=None, fallback_parser=None,
-                  resolver=PeopleResolver(GAZ), llm_guidance=PROMPT.guidance, llm_examples=PROMPT.examples,
+                  resolver=make_resolver(GAZ), llm_guidance=PROMPT.guidance, llm_examples=PROMPT.examples,
                   llm_kind_notes=PROMPT.kind_notes)
 
 
@@ -98,7 +95,7 @@ def test_employee_link_binds_unanchored_job_facts_to_the_same_job():
     ])
     link = Constraint(field="employee", op=Op.WHERE, value=[], where=founders, resolved=["p1", "p2"])
     cypher, params = compile_company_query([link], 10)
-    assert re.search(r"\(c\)<-\[(w_\d+):WORKED_AT\]-\(m_\d+:Person\)", cypher)
+    assert re.search(r"\(n\)<-\[(r_\d+):WORKED_AT\]-\(o_\d+:Person\)", cypher)
     assert ".seniority IN" in cypher and ["Founder"] in params.values()
     # The Apple job's own facts stay with that job (checked when the nested plan ran), not this one.
     assert ".function" not in cypher and ["Product"] not in params.values()
@@ -120,7 +117,7 @@ def test_role_at_the_linking_company_is_checked_on_the_link_not_the_nested_query
     ])
     link = Constraint(field="employee", op=Op.WHERE, value=[], where=founders)
     graph = RecordingGraph()
-    graph.bound_on_link = __import__("peoplesearch.domain.people.graph", fromlist=["x"]).bound_on_link
+    graph.bound_on_link = GRAPH.bound_on_link
     domain = _domain(graph)
     pipeline = SearchPipeline(domain, parser=None, executor=Executor(domain))
     from peoplesearch.core.backends import Backends
@@ -137,9 +134,7 @@ def test_structural_nested_plans_compile_into_one_statement():
     plan = validate_plan(RAW, "q", _domain(), None, "llm")
     employer = plan.constraints[1]
     employer.where.constraints[0].where.constraints[1].resolved = ["9"]
-    from peoplesearch.domain.people.graph import PeopleGraph
-
-    assert PeopleGraph(None).inlines(employer)
+    assert GRAPH.inlines(employer)
     cypher, params, _ = compile_person_query(plan.constraints, 10)
     assert cypher.count("EXISTS {") >= 2 and ["9"] in params.values() and ["Founder"] in params.values()
     variables = re.findall(r"\b([a-z]+_\d+)\b", cypher)
