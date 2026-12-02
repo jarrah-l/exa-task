@@ -1,0 +1,114 @@
+{
+  "heldout/ALL": {
+    "n": 84,
+    "P@min(10,n)": 0.271,
+    "R@10": 0.262,
+    "empty": 4,
+    "p50_ms": 422,
+    "p90_ms": 919
+  },
+  "heldout/companies_alumni_founded": {
+    "n": 14,
+    "P@min(10,n)": 0.138,
+    "R@10": 0.133,
+    "empty": 2,
+    "p50_ms": 156,
+    "p90_ms": 585
+  },
+  "heldout/companies_exec_school": {
+    "n": 14,
+    "P@min(10,n)": 0.112,
+    "R@10": 0.108,
+    "empty": 1,
+    "p50_ms": 164,
+    "p90_ms": 707
+  },
+  "heldout/companies_staff_school_and_ex": {
+    "n": 14,
+    "P@min(10,n)": 0.938,
+    "R@10": 0.938,
+    "empty": 0,
+    "p50_ms": 35,
+    "p90_ms": 206
+  },
+  "heldout/execs_at_alumni_founded": {
+    "n": 14,
+    "P@min(10,n)": 0.167,
+    "R@10": 0.167,
+    "empty": 0,
+    "p50_ms": 558,
+    "p90_ms": 878
+  },
+  "heldout/people_alongside_ex": {
+    "n": 14,
+    "P@min(10,n)": 0.021,
+    "R@10": 0.003,
+    "empty": 1,
+    "p50_ms": 721,
+    "p90_ms": 992
+  },
+  "heldout/people_at_alumni_founded": {
+    "n": 14,
+    "P@min(10,n)": 0.25,
+    "R@10": 0.223,
+    "empty": 0,
+    "p50_ms": 589,
+    "p90_ms": 956
+  },
+  "train/ALL": {
+    "n": 36,
+    "P@min(10,n)": 0.226,
+    "R@10": 0.213,
+    "empty": 1,
+    "p50_ms": 361,
+    "p90_ms": 868
+  },
+  "train/companies_alumni_founded": {
+    "n": 6,
+    "P@min(10,n)": 0.042,
+    "R@10": 0.042,
+    "empty": 0,
+    "p50_ms": 89,
+    "p90_ms": 477
+  },
+  "train/companies_exec_school": {
+    "n": 6,
+    "P@min(10,n)": 0.033,
+    "R@10": 0.033,
+    "empty": 1,
+    "p50_ms": 59,
+    "p90_ms": 227
+  },
+  "train/companies_staff_school_and_ex": {
+    "n": 6,
+    "P@min(10,n)": 0.75,
+    "R@10": 0.75,
+    "empty": 0,
+    "p50_ms": 32,
+    "p90_ms": 40
+  },
+  "train/execs_at_alumni_founded": {
+    "n": 6,
+    "P@min(10,n)": 0.1,
+    "R@10": 0.096,
+    "empty": 0,
+    "p50_ms": 389,
+    "p90_ms": 889
+  },
+  "train/people_alongside_ex": {
+    "n": 6,
+    "P@min(10,n)": 0.017,
+    "R@10": 0.005,
+    "empty": 0,
+    "p50_ms": 605,
+    "p90_ms": 808
+  },
+  "train/people_at_alumni_founded": {
+    "n": 6,
+    "P@min(10,n)": 0.417,
+    "R@10": 0.354,
+    "empty": 0,
+    "p50_ms": 483,
+    "p90_ms": 903
+  }
+}
