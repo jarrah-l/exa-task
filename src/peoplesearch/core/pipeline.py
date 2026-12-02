@@ -7,6 +7,7 @@ answer-synthesis (RAG) stage needs: it can consume a response and cite the evide
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from contextlib import nullcontext
 from dataclasses import replace
@@ -27,6 +28,8 @@ from .routing import route
 from .synonyms import Synonyms
 from .verify import RerankOverrides, Verifier, needs_verification
 
+log = logging.getLogger(__name__)
+
 # Below this share of entities having a value, a strict filter on the field gets an explanatory note.
 SPARSE_FIELD = 0.9
 # Most ids a nested plan passes up when it has a text part: semantic matches past this depth are mostly
@@ -39,7 +42,8 @@ class SearchPipeline:
                  tags: TagResolver | None = None, verifier: Verifier | None = None,
                  verify_default: bool = False, total_deadline_ms: float = 1000, hints_default: bool = False,
                  synonyms: Synonyms | None = None, vector_from_query: bool = False,
-                 speculative: bool = False, scorer_for: Callable[[str], Scorer] | None = None):
+                 speculative: bool = False, scorer_for: Callable[[str], Scorer] | None = None,
+                 concept_text_mode: str | None = None, verify_min_ms: float = 0.0):
         self.domain = domain
         self.parser = parser
         self.executor = executor
@@ -50,14 +54,29 @@ class SearchPipeline:
         self.scorer_for = scorer_for
         self.verify_default = verify_default  # whether requests that don't choose verify
         self.total_deadline_ms = total_deadline_ms  # request budget the verifier must fit in
+        self.verify_min_ms = verify_min_ms  # time the verifier always gets, even past that budget
         self.hints_default = hints_default  # whether the parser is shown matching vocabulary values
         # Latency switch: the vector half of text search embeds the raw query, which is prefetched while
         # the LLM parses, instead of the plan's text query, which can only be embedded after it.
         self.vector_from_query = vector_from_query
+        # Experiment: text search mode for text queries made only of parser-normalised concepts. Keyword
+        # matching on a concept stems "developer" into "Business Development"; meaning should decide.
+        self.concept_text_mode = concept_text_mode
         # Latency switch: text search on the raw query (per possible target) starts with the request and
         # runs while the LLM parses; retrieval uses it unless the plan scopes text search further.
         self.speculative = speculative
         self.synonyms = synonyms or Synonyms()  # equivalent names supplied as data (renames, nicknames)
+
+    async def warm_up(self) -> None:
+        """Pay the one-off costs before the first user query does: loading the value vocabularies
+        (hundreds of MB of vectors), and opening the store and API connections with a real search."""
+        for vocab in self.domain.vocabs.values():
+            await run_in_threadpool(lambda v=vocab: v.available)
+        try:
+            for target in self.domain.entities:
+                await self.search("warm up", k=1, target=target, verify=False)
+        except Exception as e:  # noqa: BLE001 - a failed warm-up only means a slower first query
+            log.warning("warm-up search failed: %s", e)
 
     async def search(
         self, query: str, k: int = 25, target: str | None = None, backends: Backends | None = None,
@@ -105,6 +124,8 @@ class SearchPipeline:
         ex = route(plan, self.domain.catalog, backends)
         if self.vector_from_query and ex.text_query:
             ex.vector_text = query
+        if self.concept_text_mode and ex.text_query and not ex.text_is_free and ex.text_mode == "hybrid":
+            ex.text_mode = self.concept_text_mode
         ex.notes.extend(self._coverage_notes(plan))
         trace.record("route", route=ex.route, execution_plan=ex.to_dict())
         notes: list[str] = []
@@ -131,7 +152,9 @@ class SearchPipeline:
         retrieval = await run_in_threadpool(retrieve, ex, k, depth)
         info = None
         if use_verifier and retrieval.fused:
-            remaining_ms = deadline_ms - (time.perf_counter() - t0) * 1000
+            # The verifier gets what is left of the budget, but never less than verify_min_ms: a skipped
+            # verifier ships the unchecked fused order, which costs more than a slightly late answer.
+            remaining_ms = max(deadline_ms - (time.perf_counter() - t0) * 1000, self.verify_min_ms)
             load_cards = partial(run_in_threadpool, self.domain.render_cards, ex.target)
             verified = await verifier.rerank(query, retrieval.fused, load_cards, remaining_ms)
             retrieval.fused = verified.fused

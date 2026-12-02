@@ -12,7 +12,7 @@ from peoplesearch.domain.people import PROMPT
 
 
 def _domain() -> Domain:
-    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, fallback_parser=None, resolver=None,
+    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, resolver=None,
                   llm_guidance=PROMPT.guidance, llm_examples=PROMPT.examples, llm_kind_notes=PROMPT.kind_notes)
 
 

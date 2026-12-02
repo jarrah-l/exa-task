@@ -68,7 +68,9 @@ class VocabIndex:
                 return
             try:
                 rows = json.loads(self._values_file.read_text())
-                vectors = np.load(self._vectors_file).astype(np.float32, copy=False)
+                # Memory-mapped: a large vocabulary is hundreds of MB, and mapped pages are reclaimable
+                # page cache shared across processes instead of private heap.
+                vectors = np.load(self._vectors_file, mmap_mode="r").astype(np.float32, copy=False)
                 if vectors.ndim != 2 or len(rows) != len(vectors):
                     raise ValueError(f"{len(rows)} values but vectors of shape {vectors.shape}")
                 self._values = [r["value"] for r in rows]
@@ -149,7 +151,9 @@ class VocabIndex:
             for r in self._carriers[rec]:
                 if r not in rows:
                     overlap[r] = overlap.get(r, 0) + 1
-        ratio = {r: n / len(self._carried_by[r]) for r, n in overlap.items()}
+        # Lower confidence bound of the overlap share, not the raw share: a label carried by one or two
+        # records that happen to overlap ("microsoft word" on one AI company) is no evidence of kinship.
+        ratio = {r: _wilson_lower(n, len(self._carried_by[r])) for r, n in overlap.items()}
         keep = sorted((r for r, x in ratio.items() if x >= min_share), key=lambda r: (-ratio[r], -len(self._carried_by[r])))
         return [self._values[r] for r in keep[:limit]]
 
@@ -181,3 +185,13 @@ class VocabIndex:
                 if len(found) >= limit:
                     return list(found.items())[:limit]
         return list(found.items())
+
+
+def _wilson_lower(hits: int, n: int, z: float = 1.96) -> float:
+    """Lower bound of the 95% Wilson score interval for a proportion of ``hits`` out of ``n``."""
+    if n == 0:
+        return 0.0
+    p = hits / n
+    centre = p + z * z / (2 * n)
+    spread = z * ((p * (1 - p) + z * z / (4 * n)) / n) ** 0.5
+    return (centre - spread) / (1 + z * z / n)

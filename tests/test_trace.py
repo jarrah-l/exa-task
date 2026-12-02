@@ -9,12 +9,11 @@ import pytest
 from peoplesearch.core.domain import Domain
 from peoplesearch.core.executor import Executor
 from peoplesearch.core.interfaces import GraphHit
-from peoplesearch.core.parsing import SpeculativeParser
+from peoplesearch.core.parsing import RawQueryParser, SpeculativeParser
 from peoplesearch.core.pipeline import SearchPipeline
 from peoplesearch.domain.people.catalog import CATALOG, ENTITIES, PERSON
 from peoplesearch.domain.people.gazetteer import Gazetteer
 from peoplesearch.domain.people.resolver import PeopleResolver
-from peoplesearch.domain.people.fallback_parser import FallbackParser
 from peoplesearch.infra.lance_store import LanceTextStore
 
 PEOPLE = {
@@ -68,8 +67,8 @@ def pipeline(tmp_path_factory) -> SearchPipeline:
     ])
     gaz = Gazetteer(companies={"google": [("1", 20)]}, schools={}, places={"berlin"}, display={"1": "Google"})
     domain = Domain(name="people", catalog=CATALOG, entities=ENTITIES, default_target=PERSON, graph=StubGraph(),
-                    text=text, fallback_parser=FallbackParser(gaz), resolver=PeopleResolver(gaz))
-    parser = SpeculativeParser(domain.fallback_parser, NoLLM(), deadline_ms=20)
+                    text=text, resolver=PeopleResolver(gaz))
+    parser = SpeculativeParser(RawQueryParser(PERSON), NoLLM(), deadline_ms=20)
     return SearchPipeline(domain, parser, Executor(domain))
 
 
@@ -81,7 +80,8 @@ def test_no_trace_by_default(pipeline):
 def test_trace_has_every_step(pipeline):
     resp = asyncio.run(pipeline.search("backend engineers at google", k=5, debug=True))
     stages = [e["stage"] for e in resp.trace]
-    for stage in ("parse.rules", "parse.llm", "resolve", "route", "graph", "text", "fuse", "names"):
+    # The LLM misses its deadline, so the plan is the whole query as text: no graph stage.
+    for stage in ("parse.fallback", "parse.llm", "resolve", "route", "text", "fuse", "names"):
         assert stage in stages, stage
     llm = next(e for e in resp.trace if e["stage"] == "parse.llm")
     assert llm["status"] == "missed deadline"
@@ -99,3 +99,17 @@ def test_single_mode_traces_one_list(pipeline):
     resp = asyncio.run(pipeline.search("distributed systems", k=5, backends=Backends.parse("lexical"), debug=True))
     text = next(e for e in resp.trace if e["stage"] == "text")
     assert list(text["lists"]) == ["lexical"]
+
+
+def test_warm_up_loads_vocabularies_and_runs_a_search(pipeline):
+    class Vocab:
+        loaded = False
+
+        @property
+        def available(self):
+            Vocab.loaded = True
+            return True
+
+    pipeline.domain.vocabs = {"tags": Vocab()}
+    asyncio.run(pipeline.warm_up())
+    assert Vocab.loaded

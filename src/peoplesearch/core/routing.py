@@ -29,6 +29,9 @@ class ExecutionPlan:
     # Text whose embedding drives the vector half of text search, when it should differ from
     # text_query (e.g. the raw query, whose embedding was started before the parse finished).
     vector_text: str | None = None
+    # True when the text query holds words the user typed as free text (names, keywords, the raw query);
+    # False when it is made only of constraint values the parser normalised into concepts ("developer").
+    text_is_free: bool = False
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -65,6 +68,7 @@ def _as_text(value) -> str:
 def route(plan: QueryPlan, catalog: FieldCatalog, backends: Backends = Backends()) -> ExecutionPlan:
     ex = ExecutionPlan(target=plan.target, text_mode=backends.text_mode)
     text_parts: list[str] = [plan.text_query] if plan.text_query else []
+    ex.text_is_free = bool(plan.text_query)
     text_temporals: set[str] = set()
 
     for c in plan.constraints:
@@ -73,6 +77,7 @@ def route(plan: QueryPlan, catalog: FieldCatalog, backends: Backends = Backends(
             # Unknown to the structured side: keep the intent by searching it as text.
             ex.notes.append(f"'{c.field}' is not filterable for {plan.target}; searched as text instead")
             text_parts.append(_as_text(c.value))
+            ex.text_is_free = True
             continue
         if spec.backend is not Backend.TEXT and not backends.graph:
             # Without the graph a hard filter can only become a ranking hint in the text query.
@@ -106,4 +111,5 @@ def route(plan: QueryPlan, catalog: FieldCatalog, backends: Backends = Backends(
     if not (ex.graph or ex.expansions or ex.text_query) and ex.text_mode is not None:
         # Nothing structured and nothing left over: fall back to searching the raw query.
         ex.text_query = plan.query
+        ex.text_is_free = True
     return ex

@@ -145,7 +145,7 @@ class Resolver:
 def make_pipeline(scorer, field_name="seniority", **kwargs):
     graph = Graph()
     domain = Domain(name="t", catalog=CATALOG, entities={"person": EntitySpec("person", "people", "people")},
-                    default_target="person", graph=graph, text=None, fallback_parser=None, resolver=Resolver())
+                    default_target="person", graph=graph, text=None, resolver=Resolver())
     pipeline = SearchPipeline(domain, Parser(field_name), Executor(domain),
                               verifier=Verifier(scorer, depth=6, weight=1.0), **kwargs)
     return pipeline, graph
@@ -189,6 +189,13 @@ def test_pipeline_timeout_falls_back_to_fused_order():
     resp = asyncio.run(pipeline.search("q", k=3, verify=True))
     assert [r.id for r in resp.results] == ["p0", "p1", "p2"]
     assert "verifier skipped: timeout" in resp.notes
+
+
+def test_pipeline_minimum_budget_lets_a_late_verifier_finish():
+    # Nothing is left of a 1 ms budget, but the verifier is guaranteed 500 ms and needs 100.
+    pipeline, _ = make_pipeline(FakeScorer({"card p5": 1.0}, delay=0.1), total_deadline_ms=1, verify_min_ms=500)
+    resp = asyncio.run(pipeline.search("q", k=3, verify=True))
+    assert resp.results[0].id == "p5" and not any("skipped" in n for n in resp.notes)
 
 
 # ---------------------------------------------------------------- API param
