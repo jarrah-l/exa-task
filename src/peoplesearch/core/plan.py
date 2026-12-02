@@ -22,11 +22,11 @@ class Op(str, Enum):
 
 
 class Temporal(str, Enum):
-    """When a time-scoped fact (e.g. a job) must hold. Ignored by fields that are not time-scoped."""
+    """When a time-scoped fact (a relationship) must hold. Ignored by fields that are not time-scoped."""
 
     CURRENT = "current"
-    PAST = "past"  # held at some point, not currently (another current role may exist at the same place)
-    FORMER = "former"  # held in the past AND no longer holds it now ("people who left X")
+    PAST = "past"  # held at some point, not currently (another current one may exist with the same counterpart)
+    FORMER = "former"  # held in the past AND no longer holds it now ("who left X")
     ANY = "any"
 
 
@@ -34,7 +34,7 @@ class Aggregate(str, Enum):
     """Rank by an aggregate over the related records that satisfy a constraint, instead of only
     requiring that one exists. Only fields whose catalog entry is ``countable`` accept one."""
 
-    COUNT = "count"  # number of distinct related records (e.g. people) satisfying it, most first
+    COUNT = "count"  # number of distinct related records satisfying it, most first
 
 
 class Constraint(BaseModel):
@@ -45,7 +45,7 @@ class Constraint(BaseModel):
     negate: bool = False
     # Hard constraints filter; soft ones only contribute to ranking.
     required: bool = True
-    # "companies that hire the most from Meta": still a filter (at least one), but results are ranked
+    # "the most ... from X": still a filter (at least one), but results are ranked
     # by how many distinct related records satisfy it. At most one constraint per plan carries one.
     aggregate: Aggregate | None = None
     # Entity ids the value resolved to (filled by the domain resolver). None = not resolvable/needed.
@@ -62,11 +62,11 @@ class Constraint(BaseModel):
 
 class QueryPlan(BaseModel):
     query: str
-    target: str = "person"  # entity type the results are made of
+    target: str = ""  # entity type the results are made of (set by the parser; the domain has a default)
     constraints: list[Constraint] = Field(default_factory=list)
     # Residual intent that only semantic/lexical search can serve ("works on search ranking").
     text_query: str | None = None
-    # A result count the query itself asks for ("top 5 companies ..."); caps the request's k.
+    # A result count the query itself asks for ("top 5 ..."); caps the request's k.
     limit: int | None = None
     parser: str = "unknown"  # which parser produced this plan
     notes: list[str] = Field(default_factory=list)
