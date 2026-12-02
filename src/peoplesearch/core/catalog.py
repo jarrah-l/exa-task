@@ -61,6 +61,15 @@ class FieldSpec:
     kind: FieldKind = FieldKind.TEXT
     # For TAGS fields: the name of the value vocabulary (built at ingest) concepts are resolved against.
     vocab: str | None = None
+    # The entity type this field's values are, when it links the target to another entity (an employer
+    # is a company). Such a field also accepts Op.WHERE: a nested plan over the linked type, which is
+    # how multi-hop queries are expressed without a dedicated field per path.
+    links: str | None = None
+
+    @property
+    def accepts(self) -> tuple[Op, ...]:
+        """Ops the parser may use on this field."""
+        return self.ops + ((Op.WHERE,) if self.links and Op.WHERE not in self.ops else ())
 
     @property
     def countable(self) -> bool:
