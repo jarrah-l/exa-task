@@ -146,6 +146,10 @@ class SearchPipeline:
         for c in plan.constraints:
             if c.where is not None:
                 c.where = await self._resolve(c.where, backends, nested_ms)
+                if backends.graph and getattr(self.domain.graph, "inlines", lambda _: False)(c):
+                    # Purely structural: the graph compiles it into the outer query (one statement).
+                    trace.record("nested", field=c.field, target=c.where.target, inline=True)
+                    continue
                 t = time.perf_counter()
                 c.resolved = await self._run_nested(c, backends)
                 if nested_ms is not None:

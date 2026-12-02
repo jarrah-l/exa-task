@@ -38,10 +38,17 @@ class _Params:
     def __init__(self) -> None:
         self.values: dict[str, Any] = {}
 
+        self.names = 0
+
     def __call__(self, value: Any) -> str:
         name = f"p{len(self.values)}"
         self.values[name] = value
         return f"${name}"
+
+    def var(self, prefix: str) -> str:
+        """A fresh Cypher variable name, so nested subqueries never capture an outer variable."""
+        self.names += 1
+        return f"{prefix}_{self.names}"
 
 
 def _range(expr: str, value: list, P: _Params) -> str:
@@ -64,6 +71,10 @@ def _word_match(expr: str, value, P: _Params) -> str:
 
 
 def _employer(c: Constraint, v: dict, P: _Params) -> str:
+    if c.where is not None and c.resolved is None:  # a structural nested plan, compiled in place
+        return " AND ".join(_entity_conds(COMPANY, c.where.constraints, v["c"], P)) or "true"
+    if c.resolved is not None and c.where is not None:
+        return f"{v['c']}.key IN {P(c.resolved)}"
     if c.resolved:
         return f"{v['c']}.key IN {P(c.resolved)}"
     names = [norm_company(x) for x in c.value]
@@ -94,19 +105,22 @@ def _staff_match(c: Constraint, v: dict, P: _Params, person: str = "") -> tuple[
     ``person`` names the employee node, for queries that count or list them.
     """
     c_ = v["c"]
+    person = person or P.var("m")
     if c.field == "employee":
-        return _employee_match(c, c_, P, person or "m_")
+        return _employee_match(c, c_, P, person)
+    w, x, o, s = P.var("w"), P.var("x"), P.var("o"), P.var("s")
     if c.field == "staff_past_employer":
         # Previously at the other company, and not merely a second current role there.
-        other = _employer(c, {"c": "o_"}, P)
-        return (f"({c_})<-[w_:WORKED_AT]-({person}:Person)-[x_:WORKED_AT]->(o_:Company)",
-                f"w_.is_current AND NOT x_.is_current AND o_ <> {c_} AND {other}")
-    school = _school(c, {"s": "s_"}, P)
+        other = _employer(c, {"c": o}, P)
+        return (f"({c_})<-[{w}:WORKED_AT]-({person}:Person)-[{x}:WORKED_AT]->({o}:Company)",
+                f"{w}.is_current AND NOT {x}.is_current AND {o} <> {c_} AND {other}")
+    school = _school(c, {"s": s}, P)
     founder = ""
     if c.field == "founder_school":
-        founder = f" AND (w_.seniority = 'Founder' OR {_word_match('w_.title_norm', ['founder', 'co founder', 'cofounder'], P)})"
-    return (f"({c_})<-[w_:WORKED_AT]-({person}:Person)-[:STUDIED_AT]->(s_:School)",
-            f"w_.is_current{founder} AND {school}")
+        founder = (f" AND ({w}.seniority = 'Founder' OR "
+                   f"{_word_match(f'{w}.title_norm', ['founder', 'co founder', 'cofounder'], P)})")
+    return (f"({c_})<-[{w}:WORKED_AT]-({person}:Person)-[:STUDIED_AT]->({s}:School)",
+            f"{w}.is_current{founder} AND {school}")
 
 
 def bound_on_link(c: Constraint) -> list[Constraint]:
@@ -128,14 +142,56 @@ def bound_on_link(c: Constraint) -> list[Constraint]:
 
 
 def _employee_match(c: Constraint, company: str, P: _Params, person: str) -> tuple[str, str]:
-    """A person from the nested plan (``c.resolved``) whose job at ``company`` satisfies the facts
-    ``bound_on_link`` assigns to it."""
-    v = {"p": person, "w": "w_", "c": company}
-    conds = [] if c.resolved is None else [f"{person}.id IN {P(c.resolved)}"]
-    for ic in bound_on_link(c):
+    """A person matching the nested plan whose job at ``company`` satisfies the facts ``bound_on_link``
+    assigns to it. The nested plan is either already executed (ids in ``c.resolved``) or compiled here."""
+    w = P.var("w")
+    v = {"p": person, "w": w, "c": company}
+    bound = bound_on_link(c)
+    if c.resolved is not None:
+        conds = [f"{person}.id IN {P(c.resolved)}"]
+    else:
+        rest = [x for x in (c.where.constraints if c.where is not None else []) if not any(x is b for b in bound)]
+        conds = _entity_conds(PERSON, rest, person, P)
+    for ic in bound:
         conds += [x for x in (_temporal(ic.temporal, v), CONDITIONS[ic.field](ic, v, P)) if x]
     conds += [x for x in [_temporal(c.temporal, v)] if x]
-    return f"({company})<-[w_:WORKED_AT]-({person}:Person)", " AND ".join(conds) or "true"
+    return f"({company})<-[{w}:WORKED_AT]-({person}:Person)", " AND ".join(conds) or "true"
+
+
+def _entity_conds(target: str, constraints: Sequence[Constraint], var: str, P: _Params) -> list[str]:
+    """Conditions on node ``var`` for a nested plan's graph constraints (hard ones and negations).
+
+    Soft constraints and text-backed fields are left out: a nested plan with text is executed by the
+    pipeline instead (see ``inlines``), and soft ones only rank, which a nested filter cannot do.
+    """
+    conds = []
+    usable = [c for c in constraints if (c.required or c.negate) and c.field in CONDITIONS
+              and CATALOG.get(c.field).kind is not FieldKind.TEXT]
+    if target == COMPANY:
+        for c in usable:
+            cond = CONDITIONS[c.field](c, {"c": var}, P)
+            conds.append(f"NOT ({cond})" if c.negate else cond)
+        return conds
+    hard = [c for c in usable if not c.negate]
+    conds += [CONDITIONS[c.field](c, {"p": var}, P) for c in hard if _scope_of(c) is None]
+    groups = [(g.scope, g.temporal, g.constraints, False) for g in _group([c for c in hard if _scope_of(c)])]
+    groups += [(_scope_of(c), c.temporal, [c.model_copy(update={"negate": False})], True)
+               for c in usable if c.negate]
+    for scope, temporal, cs, negate in groups:
+        if scope is None:
+            cond = CONDITIONS[cs[0].field](cs[0], {"p": var}, P)
+            conds.append(f"NOT ({cond})" if negate else cond)
+            continue
+        if scope == JOB:
+            v = {"p": var, "w": P.var("w"), "c": P.var("c")}
+            pattern = f"({var})-[{v['w']}:WORKED_AT]->({v['c']}:Company)"
+        else:
+            v = {"p": var, "e": P.var("e"), "s": P.var("s")}
+            pattern = f"({var})-[{v['e']}:STUDIED_AT]->({v['s']}:School)"
+        where = [x for x in [_temporal(temporal, v)] + [CONDITIONS[c.field](c, v, P) for c in cs] if x]
+        exists = f"EXISTS {{ MATCH {pattern}" + (f" WHERE {' AND '.join(where)}" if where else "") + " }"
+        conds.append(f"NOT {exists}" if negate else exists)
+    return conds
 
 
 def _staff(c: Constraint, v: dict, P: _Params) -> str:
@@ -418,6 +474,14 @@ class PeopleGraph:
 
     def bound_on_link(self, c: Constraint) -> list[Constraint]:
         return bound_on_link(c)
+
+    def inlines(self, c: Constraint) -> bool:
+        """Whether a nested plan can be compiled into the outer query (all graph, no text search);
+        otherwise the pipeline executes it first and passes its ids."""
+        return c.where is not None and not c.where.text_query and all(
+            (spec := CATALOG.get(x.field)) is not None and spec.backend.value == "graph"
+            and (x.where is None or x.resolved is not None or self.inlines(x))
+            for x in c.where.constraints if x.required or x.negate)
 
     def find(self, target: str, constraints: Sequence[Constraint], limit: int) -> list[GraphHit]:
         if target == COMPANY:

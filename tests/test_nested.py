@@ -1,6 +1,7 @@
 """Nested ("where") plans for multi-hop queries: validation, execution order, and Cypher."""
 
 import asyncio
+import re
 
 from peoplesearch.core.domain import Domain
 from peoplesearch.core.executor import Executor
@@ -97,10 +98,10 @@ def test_employee_link_binds_unanchored_job_facts_to_the_same_job():
     ])
     link = Constraint(field="employee", op=Op.WHERE, value=[], where=founders, resolved=["p1", "p2"])
     cypher, params = compile_company_query([link], 10)
-    assert "(c)<-[w_:WORKED_AT]-(m_:Person)" in cypher
-    assert "w_.seniority IN" in cypher and ["Founder"] in params.values()
+    assert re.search(r"\(c\)<-\[(w_\d+):WORKED_AT\]-\(m_\d+:Person\)", cypher)
+    assert ".seniority IN" in cypher and ["Founder"] in params.values()
     # The Apple job's own facts stay with that job (checked when the nested plan ran), not this one.
-    assert "w_.function" not in cypher and ["Product"] not in params.values()
+    assert ".function" not in cypher and ["Product"] not in params.values()
     assert ["p1", "p2"] in params.values()
 
 
@@ -128,4 +129,18 @@ def test_role_at_the_linking_company_is_checked_on_the_link_not_the_nested_query
     asyncio.run(pipeline._resolve(plan, Backends()))
     assert [c.field for c in graph.calls[0][1]] == ["employer"]  # Founder left out of the nested query
     cypher, params = compile_company_query(plan.constraints, 10)
-    assert "w_.seniority IN" in cypher and ["Founder"] in params.values() and ["p1"] in params.values()
+    assert ".seniority IN" in cypher and ["Founder"] in params.values() and ["p1"] in params.values()
+
+
+def test_structural_nested_plans_compile_into_one_statement():
+    # "C-level executives at companies founded by ex-Apple people", nothing executed beforehand.
+    plan = validate_plan(RAW, "q", _domain(), None, "llm")
+    employer = plan.constraints[1]
+    employer.where.constraints[0].where.constraints[1].resolved = ["9"]
+    from peoplesearch.domain.people.graph import PeopleGraph
+
+    assert PeopleGraph(None).inlines(employer)
+    cypher, params, _ = compile_person_query(plan.constraints, 10)
+    assert cypher.count("EXISTS {") >= 2 and ["9"] in params.values() and ["Founder"] in params.values()
+    variables = re.findall(r"\b([a-z]+_\d+)\b", cypher)
+    assert variables and len(set(variables)) == len(set(variables))  # fresh names per subquery
