@@ -33,6 +33,7 @@ scope = "job"
 temporal = true
 example = '["Google"]'
 kind = "entity"
+links = "company"
 
 # The role is matched semantically (embeddings + BM25 over job and profile text), not by title
 # keywords, so "sales leader" finds "VP, Commercial Sales" without enumerating title variants.
@@ -206,6 +207,20 @@ description = "specific companies by name"
 ops = ["in"]
 targets = ["company"]
 kind = "entity"
+links = "company"
+
+# The company's people, described by a nested person plan ("companies whose CTO studied at MIT").
+# The nested plan's job-level facts (seniority, function) must hold on the job at this company.
+[[fields]]
+name = "employee"
+backend = "graph"
+description = "the company's people (current or past), e.g. its founders, executives or staff; their role at this company (seniority, function) goes in the nested plan, required"
+ops = ["where"]
+targets = ["company"]
+scope = "staff"
+temporal = true
+kind = "entity"
+links = "person"
 
 # Companies described through their people ("companies that hired ex-Uber engineers").
 [[fields]]

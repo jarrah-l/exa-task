@@ -38,10 +38,21 @@ class _Params:
     def __init__(self) -> None:
         self.values: dict[str, Any] = {}
 
+        self.names = 0
+        # Uncorrelated ``CALL { ... RETURN collect(key) AS k }`` blocks that run before the main MATCH,
+        # one per nested plan, and the list variables they bind (see ``_precomputed``).
+        self.preludes: list[str] = []
+        self.lists: list[str] = []
+
     def __call__(self, value: Any) -> str:
         name = f"p{len(self.values)}"
         self.values[name] = value
         return f"${name}"
+
+    def var(self, prefix: str) -> str:
+        """A fresh Cypher variable name, so nested subqueries never capture an outer variable."""
+        self.names += 1
+        return f"{prefix}_{self.names}"
 
 
 def _range(expr: str, value: list, P: _Params) -> str:
@@ -63,7 +74,36 @@ def _word_match(expr: str, value, P: _Params) -> str:
     return f"any(t IN {P(_terms(value))} WHERE {expr} CONTAINS (' ' + t))"
 
 
+def _precomputed(target: str, constraints: Sequence[Constraint], P: _Params) -> str:
+    """Compile a nested plan into a prelude that collects its matching keys once, and return the list
+    variable. Keeps the whole multi-hop query one statement while letting the outer MATCH start from
+    an index seek on those keys, instead of re-checking the nested pattern for every outer row."""
+    node, key = (P.var("n"), "key") if target == COMPANY else (P.var("n"), "id")
+    label = "Company" if target == COMPANY else "Person"
+    conds = _entity_conds(target, constraints, node, P)
+    out = P.var("k")
+    # Earlier preludes (this plan's own nested plans) are imported so their lists can be used here.
+    P.preludes.append(f"CALL ({', '.join(P.lists)}) {{ MATCH ({node}:{label})" + (f" WHERE {' AND '.join(conds)}" if conds else "")
+                      + f" RETURN collect({node}.{key}) AS {out} }}")
+    P.lists.append(out)
+    return out
+
+
+def _with_preludes(cypher: str, P: _Params) -> str:
+    """Put the preludes first and carry their list variables through every WITH."""
+    if not P.preludes:
+        return cypher
+    carry = "".join(", " + x for x in P.lists)
+    cypher = cypher.replace("\nWITH p,", f"\nWITH p{carry},").replace("\nWITH p ", f"\nWITH p{carry} ")
+    cypher = cypher.replace("\nWITH c,", f"\nWITH c{carry},").replace("\nWITH c ", f"\nWITH c{carry} ")
+    return "\n".join(P.preludes) + "\n" + cypher
+
+
 def _employer(c: Constraint, v: dict, P: _Params) -> str:
+    if c.where is not None and c.resolved is None:  # a structural nested plan, compiled in place
+        return f"{v['c']}.key IN {_precomputed(COMPANY, c.where.constraints, P)}"
+    if c.resolved is not None and c.where is not None:
+        return f"{v['c']}.key IN {P(c.resolved)}"
     if c.resolved:
         return f"{v['c']}.key IN {P(c.resolved)}"
     names = [norm_company(x) for x in c.value]
@@ -94,17 +134,93 @@ def _staff_match(c: Constraint, v: dict, P: _Params, person: str = "") -> tuple[
     ``person`` names the employee node, for queries that count or list them.
     """
     c_ = v["c"]
+    person = person or P.var("m")
+    if c.field == "employee":
+        return _employee_match(c, c_, P, person)
+    w, x, o, s = P.var("w"), P.var("x"), P.var("o"), P.var("s")
     if c.field == "staff_past_employer":
         # Previously at the other company, and not merely a second current role there.
-        other = _employer(c, {"c": "o_"}, P)
-        return (f"({c_})<-[w_:WORKED_AT]-({person}:Person)-[x_:WORKED_AT]->(o_:Company)",
-                f"w_.is_current AND NOT x_.is_current AND o_ <> {c_} AND {other}")
-    school = _school(c, {"s": "s_"}, P)
+        other = _employer(c, {"c": o}, P)
+        return (f"({c_})<-[{w}:WORKED_AT]-({person}:Person)-[{x}:WORKED_AT]->({o}:Company)",
+                f"{w}.is_current AND NOT {x}.is_current AND {o} <> {c_} AND {other}")
+    school = _school(c, {"s": s}, P)
     founder = ""
     if c.field == "founder_school":
-        founder = f" AND (w_.seniority = 'Founder' OR {_word_match('w_.title_norm', ['founder', 'co founder', 'cofounder'], P)})"
-    return (f"({c_})<-[w_:WORKED_AT]-({person}:Person)-[:STUDIED_AT]->(s_:School)",
-            f"w_.is_current{founder} AND {school}")
+        founder = (f" AND ({w}.seniority = 'Founder' OR "
+                   f"{_word_match(f'{w}.title_norm', ['founder', 'co founder', 'cofounder'], P)})")
+    return (f"({c_})<-[{w}:WORKED_AT]-({person}:Person)-[:STUDIED_AT]->({s}:School)",
+            f"{w}.is_current{founder} AND {school}")
+
+
+def bound_on_link(c: Constraint) -> list[Constraint]:
+    """The nested plan's job facts that describe the person's job at the *linking* company.
+
+    For ``employee`` (a company's people), job facts (seniority, function...) that are not tied to an
+    employer of their own describe the role at this company: "companies founded by ex-Googlers" is a
+    Founder job here plus a former job at Google. A fact shares the time frame of a nested employer
+    only when the plan gives both the same explicit temporal ("a former Airbnb product manager").
+    These are checked on the linking job, not when the nested plan runs. Derived from the catalog
+    (scope and links), not from field names.
+    """
+    if c.field != "employee" or c.where is None:
+        return []
+    inner = [ic for ic in c.where.constraints if ic.required and not ic.negate and _scope_of(ic) == JOB]
+    anchored = {ic.temporal for ic in inner if CATALOG.get(ic.field).links}
+    return [ic for ic in inner if not CATALOG.get(ic.field).links and CATALOG.get(ic.field).kind is not FieldKind.TEXT
+            and (ic.temporal is Temporal.ANY or ic.temporal not in anchored)]
+
+
+def _employee_match(c: Constraint, company: str, P: _Params, person: str) -> tuple[str, str]:
+    """A person matching the nested plan whose job at ``company`` satisfies the facts ``bound_on_link``
+    assigns to it. The nested plan is either already executed (ids in ``c.resolved``) or compiled here."""
+    w = P.var("w")
+    v = {"p": person, "w": w, "c": company}
+    bound = bound_on_link(c)
+    if c.resolved is not None:
+        conds = [f"{person}.id IN {P(c.resolved)}"]
+    else:
+        rest = [x for x in (c.where.constraints if c.where is not None else []) if not any(x is b for b in bound)]
+        conds = [f"{person}.id IN {_precomputed(PERSON, rest, P)}"] if rest else []
+    for ic in bound:
+        conds += [x for x in (_temporal(ic.temporal, v), CONDITIONS[ic.field](ic, v, P)) if x]
+    conds += [x for x in [_temporal(c.temporal, v)] if x]
+    return f"({company})<-[{w}:WORKED_AT]-({person}:Person)", " AND ".join(conds) or "true"
+
+
+def _entity_conds(target: str, constraints: Sequence[Constraint], var: str, P: _Params) -> list[str]:
+    """Conditions on node ``var`` for a nested plan's graph constraints (hard ones and negations).
+
+    Soft constraints and text-backed fields are left out: a nested plan with text is executed by the
+    pipeline instead (see ``inlines``), and soft ones only rank, which a nested filter cannot do.
+    """
+    conds = []
+    usable = [c for c in constraints if (c.required or c.negate) and c.field in CONDITIONS
+              and CATALOG.get(c.field).kind is not FieldKind.TEXT]
+    if target == COMPANY:
+        for c in usable:
+            cond = CONDITIONS[c.field](c, {"c": var}, P)
+            conds.append(f"NOT ({cond})" if c.negate else cond)
+        return conds
+    hard = [c for c in usable if not c.negate]
+    conds += [CONDITIONS[c.field](c, {"p": var}, P) for c in hard if _scope_of(c) is None]
+    groups = [(g.scope, g.temporal, g.constraints, False) for g in _group([c for c in hard if _scope_of(c)])]
+    groups += [(_scope_of(c), c.temporal, [c.model_copy(update={"negate": False})], True)
+               for c in usable if c.negate]
+    for scope, temporal, cs, negate in groups:
+        if scope is None:
+            cond = CONDITIONS[cs[0].field](cs[0], {"p": var}, P)
+            conds.append(f"NOT ({cond})" if negate else cond)
+            continue
+        if scope == JOB:
+            v = {"p": var, "w": P.var("w"), "c": P.var("c")}
+            pattern = f"({var})-[{v['w']}:WORKED_AT]->({v['c']}:Company)"
+        else:
+            v = {"p": var, "e": P.var("e"), "s": P.var("s")}
+            pattern = f"({var})-[{v['e']}:STUDIED_AT]->({v['s']}:School)"
+        where = [x for x in [_temporal(temporal, v)] + [CONDITIONS[c.field](c, v, P) for c in cs] if x]
+        exists = f"EXISTS {{ MATCH {pattern}" + (f" WHERE {' AND '.join(where)}" if where else "") + " }"
+        conds.append(f"NOT {exists}" if negate else exists)
+    return conds
 
 
 def _staff(c: Constraint, v: dict, P: _Params) -> str:
@@ -151,6 +267,7 @@ CONDITIONS: dict[str, Callable[[Constraint, dict, _Params], str]] = {
     "staff_past_employer": _staff,
     "staff_school": _staff,
     "founder_school": _staff,
+    "employee": _staff,
     "degree": lambda c, v, P: _word_match(f"{v['e']}.degree_norm", c.value, P),
     "graduation_year": lambda c, v, P: _range(f"{v['e']}.to_year", c.value, P),
     # Stored in months (the source data's unit); asked for in years.
@@ -259,7 +376,7 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
     # Anchor the query on the most selective group (one naming specific entities), so Neo4j starts
     # from an index seek on those companies/schools instead of scanning every person.
     # (Resolved tag lists are not index seeks, so they don't anchor.)
-    groups.sort(key=lambda g: not any(c.resolved and not _is_tags(c) for c in g.constraints))
+    groups.sort(key=lambda g: not any((c.resolved or c.where is not None) and not _is_tags(c) for c in g.constraints))
     counted = _counted(constraints)
     lines: list[str] = []
     carried: list[str] = []
@@ -287,7 +404,7 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
     lines.append(f"WITH p, [{', '.join(group_vars)}] AS groups{count_vars}, {' + '.join(soft) or '0'} AS soft")
     lines.append(f"RETURN p.id AS id, p.prior AS prior, p.location AS location, groups{count_vars}, soft "
                  f"ORDER BY {'n DESC, ' if counted is not None else ''}soft DESC, prior DESC LIMIT {P(limit)}")
-    return "\n".join(lines), P.values, groups
+    return _with_preludes("\n".join(lines), P), P.values, groups
 
 
 def compile_company_query(constraints: Sequence[Constraint], limit: int) -> tuple[str, dict]:
@@ -319,7 +436,7 @@ def compile_company_query(constraints: Sequence[Constraint], limit: int) -> tupl
     lines.append(f"RETURN c.key AS id, c.prior AS prior, soft{carried}, c{{.industry, .employees, .founded_year, "
                  ".total_funding, .revenue} AS facts")
     lines.append(f"ORDER BY {order}soft DESC, prior DESC LIMIT {P(limit)}")
-    return "\n".join(lines), P.values
+    return _with_preludes("\n".join(lines), P), P.values
 
 
 def _fmt_span(g: dict) -> str:
@@ -383,6 +500,17 @@ class PeopleGraph:
         self.db = client
 
     # ---- read ----
+
+    def bound_on_link(self, c: Constraint) -> list[Constraint]:
+        return bound_on_link(c)
+
+    def inlines(self, c: Constraint) -> bool:
+        """Whether a nested plan can be compiled into the outer query (all graph, no text search);
+        otherwise the pipeline executes it first and passes its ids."""
+        return c.where is not None and not c.where.text_query and all(
+            (spec := CATALOG.get(x.field)) is not None and spec.backend.value == "graph"
+            and (x.where is None or x.resolved is not None or self.inlines(x))
+            for x in c.where.constraints if x.required or x.negate)
 
     def find(self, target: str, constraints: Sequence[Constraint], limit: int) -> list[GraphHit]:
         if target == COMPANY:

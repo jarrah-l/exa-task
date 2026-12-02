@@ -2,7 +2,7 @@
 
 Top-level keys: ``default_target``; ``[entities.<name>]`` with ``description``, ``collection`` and
 optional ``text_where`` / ``temporal_where``; and ``[[fields]]``, each with the attributes of
-``core.catalog.FieldSpec`` (enums by value, ``expansion`` as an inline table).
+``core.catalog.FieldSpec`` (enums by value, ``expansion`` as an inline table, ``links`` naming an entity type).
 """
 
 from __future__ import annotations
@@ -57,4 +57,12 @@ def _field(f: dict, entities: dict[str, EntitySpec]) -> FieldSpec:
         example=f.get("example"),
         kind=FieldKind(f.get("kind", "text")),
         vocab=f.get("vocab"),
+        links=_links(f, entities),
     )
+
+
+def _links(f: dict, entities: dict[str, EntitySpec]) -> str | None:
+    links = f.get("links")
+    if links is not None and links not in entities:
+        raise ValueError(f"field {f['name']!r} links unknown entity type {links!r}")
+    return links

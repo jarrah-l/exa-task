@@ -23,7 +23,7 @@ from peoplesearch.infra.embedders import make_embedder
 from peoplesearch.infra.lance_store import LanceTextStore
 from peoplesearch.core.verify import Verifier
 from peoplesearch.infra.neo4j_client import Neo4jClient
-from peoplesearch.infra.reranker import OpenRouterReranker
+from peoplesearch.infra.reranker import CachedScorer, OpenRouterReranker
 
 log = logging.getLogger(__name__)
 
@@ -53,13 +53,32 @@ def make_llm_parser(settings: Settings, domain) -> LLMParser | None:
                      disk_cache=DiskCache(settings.api_cache_path, "llm_plans"))
 
 
-def make_verifier(settings: Settings) -> Verifier | None:
-    """Built even when verification is off by default, so requests can opt in with ``?verify=true``."""
+def make_scorer_factory(settings: Settings):
+    """Rerank model name -> cached OpenRouter scorer, built on first use, so any request can pick a model."""
     key = settings.resolved_llm_key()
     if not key:
         return None
-    reranker = OpenRouterReranker(settings.verify_model, key, settings.llm_base_url)
-    return Verifier(reranker, settings.verify_depth, settings.verify_weight)
+    import httpx
+
+    client = httpx.AsyncClient(timeout=5.0)  # shared, so every model reuses warm connections
+    cache = DiskCache(settings.api_cache_path, "rerank_scores")
+    scorers: dict[str, CachedScorer] = {}
+
+    def scorer_for(model: str) -> CachedScorer:
+        if model not in scorers:
+            scorers[model] = CachedScorer(OpenRouterReranker(model, key, settings.llm_base_url, client=client),
+                                          model, cache)
+        return scorers[model]
+
+    return scorer_for
+
+
+def make_verifier(settings: Settings, scorer_for) -> Verifier | None:
+    """Built even when verification is off by default, so requests can opt in with ``?verify=true``."""
+    if scorer_for is None:
+        return None
+    return Verifier(scorer_for(settings.verify_model), settings.verify_depth, settings.verify_weight,
+                    model=settings.verify_model, max_chars=settings.verify_max_chars)
 
 
 def make_value_embedder(settings: Settings):
@@ -77,7 +96,7 @@ def make_value_embedder(settings: Settings):
 
 def build_pipeline(settings: Settings) -> SearchPipeline:
     neo4j, text = make_stores(settings)
-    domain = build_domain(neo4j, text, settings.index_dir)
+    domain = build_domain(neo4j, text, settings.index_dir, rich_cards=settings.verify_rich_cards)
     def warm_text_query(plan) -> None:
         text_query = route(plan, domain.catalog).text_query
         if text_query:
@@ -92,7 +111,8 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
     tags = TagResolver(domain.catalog, domain.vocabs, domain.text.embed_queries, settings.tag_tau, settings.tag_limit,
                        local_embed=local.embed if local else None, hint_neighbours=settings.hint_neighbours,
                        sibling_share=settings.tag_sibling_share, max_share=settings.tag_max_share)
+    scorer_for = make_scorer_factory(settings)
     return SearchPipeline(domain, parser, executor, Backends.parse(settings.backends), tags,
-                          verifier=make_verifier(settings), verify_default=settings.verify_enabled,
+                          scorer_for=scorer_for, verifier=make_verifier(settings, scorer_for), verify_default=settings.verify_enabled,
                           total_deadline_ms=settings.total_deadline_ms, hints_default=settings.vocab_hints,
                           synonyms=Synonyms.load(settings.synonyms_path), vector_from_query=settings.vector_from_query, speculative=settings.speculative_text)
