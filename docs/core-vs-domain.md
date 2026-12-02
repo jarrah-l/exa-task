@@ -24,42 +24,27 @@ fix (PR 18) showed how quickly hand-written patches accumulate. PR 25 completed 
 ## What lives where
 
 ```mermaid
-flowchart TB
-    subgraph data [domain/people: data]
-        schema[schema.toml<br/>entity types, fields,<br/>kind, backend, ops, scope]
-        prompt[prompt.toml<br/>guidance, per-kind notes,<br/>worked examples]
-        syn[data/synonyms.json<br/>optional alternate names]
-        built[index_dir/ built at ingest<br/>tag vocab + embeddings, siblings,<br/>field_stats, coverage, gazetteer]
+flowchart LR
+    subgraph D [domain/people]
+        direction TB
+        dd[Data<br/>schema.toml, prompt.toml,<br/>synonyms.json]
+        dc[Code<br/>graph.py Cypher compiler, ingest/,<br/>gazetteer, fallback parser]
     end
-
-    subgraph dcode [domain/people: code]
-        graph[graph.py<br/>field to Cypher condition]
-        ingest[ingest/<br/>record parsing, chunking]
-        gaz[gazetteer.py, fallback_parser.py]
-        norm[normalize.py, coverage.py]
+    subgraph B [ingest artifacts]
+        bi[tag vocabularies + embeddings,<br/>co-occurrence siblings,<br/>field stats, coverage, gazetteer]
     end
-
-    subgraph core [core: generic]
-        cat[catalog.py<br/>FieldKind, FieldSpec]
-        sc[schema_config.py, prompt_config.py<br/>TOML loaders]
-        parsing[parsing.py<br/>prompt rendered from catalog]
-        res[resolution.py<br/>embedding tag resolver]
-        route[routing.py]
-        exec[executor.py, ranking.py]
-        ver[verify.py]
-        cnt[vocab.py, vocab_build.py<br/>value vocabularies, co-occurrence]
+    subgraph C [core: generic]
+        direction TB
+        cl[Loaders and catalog<br/>FieldKind, FieldSpec]
+        ci[Protocols<br/>GraphStore, TextStore, QueryParser]
+        cp[Parsing, resolution, routing,<br/>executor, ranking, verify]
     end
-
-    schema --> sc --> cat
-    prompt --> sc
-    cat --> parsing
-    cat --> route
-    built --> res
-    built --> parsing
-    syn --> res
-    graph -. implements GraphStore .-> exec
-    ingest --> built
-    cnt --> built
+    dd -->|loaded by| cl
+    dc -->|ingest writes| bi
+    bi -->|read at startup| cp
+    dc -.->|implements| ci
+    cl --> cp
+    ci --> cp
 ```
 
 | Concern | Core (generic) | Domain (people/companies) |

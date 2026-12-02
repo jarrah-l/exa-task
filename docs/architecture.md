@@ -18,47 +18,36 @@ The target is an uncached p90 under 1 second with the verifier on.
 ## Components
 
 ```mermaid
-flowchart LR
-    client([Client / debug UI]) -->|GET /search| api[FastAPI app]
-    api --> pipe[SearchPipeline<br/>core/pipeline.py]
+flowchart TB
+    client([Client or debug UI]) -->|GET /search| api[FastAPI app]
+    api --> p1
 
-    subgraph core [core: generic, no corpus knowledge]
-        pipe --> parse[LLM parser<br/>parsing.py]
-        pipe --> resolve[Resolution<br/>resolution.py, synonyms.py]
-        pipe --> routing[Routing<br/>routing.py]
-        pipe --> exec[Executor<br/>executor.py]
-        exec --> fuse[RRF fusion<br/>ranking.py]
-        pipe --> verify[Verifier<br/>verify.py]
+    subgraph core [core pipeline]
+        direction LR
+        p1[Parse<br/>LLM races fallback] --> p2[Resolve<br/>names, tag concepts] --> p3[Route<br/>graph / text] --> p4[Execute<br/>graph filter, text rank,<br/>RRF fusion] --> p5[Verify<br/>rerank top 30]
     end
 
-    subgraph domain [domain/people: corpus-specific, mostly data]
-        schema[schema.toml<br/>entity types, fields, kinds]
-        prompt[prompt.toml<br/>guidance, worked examples]
-        graphc[graph.py<br/>Cypher compiler]
-        gaz[gazetteer + fallback parser]
-        ingest[ingest/]
+    subgraph domain [domain/people]
+        direction LR
+        schema[schema.toml<br/>entities, fields, kinds] ~~~ prompt[prompt.toml<br/>guidance, examples] ~~~ cypher[graph.py<br/>Cypher compiler] ~~~ gaz[gazetteer,<br/>fallback parser]
     end
 
-    subgraph infra [infra: stores and model clients]
-        neo[(Neo4j<br/>graph)]
-        lance[(LanceDB<br/>vector + BM25)]
-        cache[(disk caches<br/>embeddings, parses)]
-        emb[Embedder client]
-        rr[Reranker client]
+    subgraph models [models via OpenRouter]
+        direction LR
+        llm{{gpt-oss-120b<br/>Cerebras}} ~~~ emb{{text-embedding-3-small}} ~~~ rr{{rerank-3-lite}}
     end
 
-    parse -.->|OpenRouter| llm{{gpt-oss-120b<br/>via Cerebras}}
-    emb -.->|OpenRouter| oai{{text-embedding-3-small}}
-    rr -.->|OpenRouter /rerank| voy{{rerank-3-lite}}
+    subgraph stores [stores]
+        direction LR
+        neo[(Neo4j<br/>people, companies,<br/>positions, schools)] ~~~ lance[(LanceDB<br/>vector + BM25)] ~~~ cache[(disk caches<br/>embeddings, parses)]
+    end
 
-    schema --> parse
-    prompt --> parse
-    exec --> graphc --> neo
-    exec --> lance
-    resolve --> emb
-    verify --> rr
-    parse --> cache
-    emb --> cache
+    domain -.->|configures| core
+    p1 --> llm
+    p2 --> emb
+    p4 --> neo
+    p4 --> lance
+    p5 --> rr
 ```
 
 | Component | What it holds or does |
