@@ -262,9 +262,9 @@ class CypherCompiler:
             lo, hi = (list(value) + [None, None])[:2]
             parts = [f"{expr} IS NOT NULL"]
             if lo is not None:
-                parts.append(f"{expr} >= {P(lo * m.scale)}")
+                parts.append(f"{expr} {'>' if c.exclusive[0] else '>='} {P(lo * m.scale)}")
             if hi is not None:
-                parts.append(f"{expr} <= {P(hi * m.scale)}")
+                parts.append(f"{expr} {'<' if c.exclusive[1] else '<='} {P(hi * m.scale)}")
             return " AND ".join(parts)
         if m.match == "values":
             if c.resolved:  # exact match on values resolved against the data's own vocabulary

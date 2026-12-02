@@ -197,7 +197,7 @@ ops = ["range"]
 targets = ["person"]
 scope = "job"
 temporal = true
-example = "[50, 500]"
+example = '{"gte": 50, "lte": 500}'
 kind = "number"
 graph = { on = "far", property = "employees", match = "range" }
 
@@ -231,7 +231,7 @@ description = "year range the education ended"
 ops = ["range"]
 targets = ["person"]
 scope = "education"
-example = "[2000, 2010]"
+example = '{"gte": 2000, "lte": 2010}'
 kind = "number"
 graph = { on = "link", property = "to_year", match = "range" }
 
@@ -252,7 +252,7 @@ backend = "graph"
 description = "total years of work experience, in years"
 ops = ["range"]
 targets = ["person"]
-example = "[5, null]"
+example = '{"gte": 5}'
 kind = "number"
 graph = { on = "node", property = "total_months", match = "range", scale = 12 }
 
@@ -293,7 +293,7 @@ backend = "graph"
 description = "total funding raised in USD"
 ops = ["range"]
 targets = ["company"]
-example = "[2000000, null]"
+example = '{"gte": 2000000}'
 kind = "number"
 graph = { on = "node", property = "total_funding", match = "range", format = "money" }
 

@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 class Op(str, Enum):
     IN = "in"  # value is a list of discrete values / entity names; any may match
     MATCH = "match"  # value is a list of keywords/phrases matched fuzzily against text fields
-    RANGE = "range"  # value is [min, max]; either end may be null
+    RANGE = "range"  # value is [min, max]; either end may be null (see Constraint.exclusive)
     SIMILAR = "similar"  # value is an exemplar (name and/or description) to find look-alikes of
     # value is a nested plan describing the related entity by its own properties ("companies founded by
     # ex-Googlers"); only fields that link to another entity type accept it (FieldSpec.links)
@@ -57,6 +57,9 @@ class Constraint(BaseModel):
     # For Op.WHERE: the related entity's own plan (target = the field's linked entity type). It is
     # executed first and its result ids become ``resolved``, so plans nest to any depth.
     where: QueryPlan | None = None
+    # For Op.RANGE: whether the min and the max bound are themselves excluded ("after 2018" excludes 2018,
+    # "since 2018" includes it). Values are always [min, max]; this only changes the comparisons.
+    exclusive: tuple[bool, bool] = (False, False)
     # The span of the original query this came from, kept for explanations.
     raw: str | None = None
 
@@ -69,7 +72,11 @@ class Constraint(BaseModel):
             return f"{neg}{self.field} WHERE {self.where.target}({inner}{text}){when}"
         when = "" if self.temporal == Temporal.ANY else f" ({self.temporal.value})"
         agg = f" [rank by {self.aggregate.value}]" if self.aggregate else ""
-        return f"{neg}{self.field} {self.op.value} {self.value}{when}{agg}"
+        value = self.value
+        if self.op is Op.RANGE and isinstance(value, list) and len(value) == 2:
+            lo, hi = value
+            value = f"{'(' if self.exclusive[0] else '['}{lo}, {hi}{')' if self.exclusive[1] else ']'}"
+        return f"{neg}{self.field} {self.op.value} {value}{when}{agg}"
 
 
 class QueryPlan(BaseModel):

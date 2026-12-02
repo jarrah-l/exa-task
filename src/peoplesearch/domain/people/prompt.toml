@@ -27,7 +27,7 @@ query = "engineers at large fintech companies in Berlin"
 plan = '''{"target": "person", "constraints": [
   {"field": "title", "op": "match", "value": ["engineer"], "temporal": "current", "required": true},
   {"field": "employer_industry", "op": "match", "value": ["financial technology"], "temporal": "current", "required": true},
-  {"field": "employer_size", "op": "range", "value": [1000, null], "temporal": "current", "required": false},
+  {"field": "employer_size", "op": "range", "value": {"gte": 1000}, "temporal": "current", "required": false},
   {"field": "location", "op": "match", "value": ["berlin"], "required": true}],
  "text_query": null}'''
 
@@ -35,14 +35,14 @@ plan = '''{"target": "person", "constraints": [
 query = "experienced people who used to work at openai"
 plan = '''{"target": "person", "constraints": [
   {"field": "employer", "op": "in", "value": ["OpenAI"], "temporal": "former", "required": true},
-  {"field": "years_experience", "op": "range", "value": [10, null], "required": false}],
+  {"field": "years_experience", "op": "range", "value": {"gte": 10}, "required": false}],
  "text_query": null}'''
 
 [[examples]]
 query = "ai startups with under 50 people"
 plan = '''{"target": "company", "constraints": [
   {"field": "industry", "op": "match", "value": ["artificial intelligence"], "required": true},
-  {"field": "headcount", "op": "range", "value": [null, 50], "required": true}],
+  {"field": "headcount", "op": "range", "value": {"lt": 50}, "required": true}],
  "text_query": null}'''
 
 [[examples]]

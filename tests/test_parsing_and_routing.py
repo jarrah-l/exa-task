@@ -307,3 +307,19 @@ def test_schema_file_loads_and_rejects_unknown_targets(tmp_path):
                    '[[fields]]\nname = "f"\nbackend = "graph"\ndescription = "d"\nops = ["in"]\ntargets = ["nope"]\n')
     with pytest.raises(ValueError, match="unknown entity types"):
         Schema.load(bad)
+
+
+def test_range_bounds_say_whether_the_bound_itself_counts():
+    raw = {"target": "company", "constraints": [
+        {"field": "founded_year", "op": "range", "value": {"gt": 2018}},
+        {"field": "headcount", "op": "range", "value": {"gte": 10, "lt": 50}},
+        {"field": "revenue", "op": "range", "value": [1, None]}]}
+    plan = validate_plan(raw, "q", _domain(), None, "llm")
+    founded, headcount, revenue = plan.constraints
+    assert (founded.value, founded.exclusive) == ([2018.0, None], (True, False))
+    assert (headcount.value, headcount.exclusive) == ([10.0, 50.0], (False, True))
+    assert revenue.exclusive == (False, False)  # a plain [min, max] is inclusive
+    from people_domain import compile_company_query
+    cypher, params = compile_company_query([founded, headcount], 10)
+    assert "c.founded_year > $" in cypher.replace("n.", "c.") and "c.employees < $" in cypher.replace("n.", "c.")
+    assert "c.employees >= $" in cypher.replace("n.", "c.")

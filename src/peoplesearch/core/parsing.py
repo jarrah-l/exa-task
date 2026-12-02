@@ -34,8 +34,8 @@ KIND_INSTRUCTIONS: dict[FieldKind, str] = {
                       "clearly states one. Otherwise leave the field out.",
     FieldKind.TAGS: "Give one or more short descriptive phrases for the category, spelling out abbreviations "
                     "and leaving out nouns that only name the entity type; one phrase per concept.",
-    FieldKind.NUMBER: "Ranges [min, max], null for an open end. Vague words become soft ranges (required=false) "
-                      "based on the data's spread where shown.",
+    FieldKind.NUMBER: "Ranges as bounds: gt / gte for the low end, lt / lte for the high end, leaving out an open "
+                      "end. Vague words become soft ranges (required=false) based on the data's spread where shown.",
     FieldKind.PLACE: "Places as the user wrote them.",
     FieldKind.TEXT: "The user's own phrase, not a list of synonyms.",
     FieldKind.EXEMPLAR: "An example the user names: its name and a one-line description of what it is.",
@@ -49,6 +49,7 @@ Rules:
 - Prefer a field over text_query when one fits; text_query holds only what no field captures, phrased for semantic search (null if nothing is left).
 - temporal: current | past | former (held before, and no longer) | any. A time-scoped fact is current unless the query places it elsewhere, and a time word applies only to the facts it modifies.
 - aggregate: "count" on a countable field ranks results by how many of their related records satisfy it, most first (still requiring at least one). Use it only when the user asks for the most / how many / a ranking by number; otherwise omit it.
+- Range bounds follow the words: a bound the query excludes ("after", "over", "more than", "under", "before") is gt / lt; one it includes ("since", "from", "at least", "or more", "up to", "in") is gte / lte.
 - limit: the number of results the user asks for ("top 5"); otherwise null.
 - A related entity described rather than named is op "where" on a field linking to its type: the value is its own plan with that type's fields, nested as deep as the query goes. Prefer a direct field when one says it."""
 
@@ -87,7 +88,7 @@ def render_prompt(domain: Domain) -> str:
         "",
         'Schema: {"target": <entity type>, "constraints": [{"field", "op", "value", "temporal", '
         '"negate", "required", "aggregate"}], "text_query": <string or null>, "limit": <integer or null>}',
-        "Ops: in = exact values/names; match = phrases; range = [min, max]; similar = {\"name\", \"description\"}; "
+        "Ops: in = exact values/names; match = phrases; range = {\"gt\"|\"gte\": low, \"lt\"|\"lte\": high}; similar = {\"name\", \"description\"}; "
         'where = {"constraints": [...], "text_query": ...}, a nested plan over the linked entity type.',
         "",
         "Entity types (target):",
@@ -117,14 +118,25 @@ def _coerce_value(op: Op, value: Any) -> Any:
         items = value if isinstance(value, list) else [value]
         return [str(v).strip() for v in items if v is not None and str(v).strip()]
     if op is Op.RANGE:
-        if isinstance(value, dict):
-            value = [value.get("min"), value.get("max")]
-        if not isinstance(value, list) or len(value) != 2:
-            raise ValueError("range needs [min, max]")
-        return [None if v is None else float(v) for v in value]
+        return _range(value)[0]
     if op is Op.SIMILAR:
         return value if isinstance(value, dict) else {"name": str(value)}
     return value
+
+
+def _range(value: Any) -> tuple[list[float | None], tuple[bool, bool]]:
+    """A range as ([min, max], (min excluded, max excluded)), from bounds {"gt"|"gte", "lt"|"lte"},
+    {"min", "max"} or [min, max] (the last two inclusive)."""
+    if isinstance(value, dict):
+        lo_key = next((k for k in ("gt", "gte", "min") if value.get(k) is not None), None)
+        hi_key = next((k for k in ("lt", "lte", "max") if value.get(k) is not None), None)
+        bounds = [value.get(lo_key) if lo_key else None, value.get(hi_key) if hi_key else None]
+        exclusive = (lo_key == "gt", hi_key == "lt")
+    elif isinstance(value, list) and len(value) == 2:
+        bounds, exclusive = value, (False, False)
+    else:
+        raise ValueError("range needs bounds")
+    return [None if v is None else float(v) for v in bounds], exclusive
 
 
 def _canonical_values(allowed: list[str], values: list[str]) -> tuple[list[str], list[str]]:
@@ -229,6 +241,7 @@ def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str |
             plan.constraints.append(
                 Constraint(
                     field=spec.name, op=op, value=value, temporal=temporal, negate=negate,
+                    exclusive=_range(c.get("value"))[1] if op is Op.RANGE else (False, False),
                     # Counting what the user ranks by implies at least one must match.
                     required=required or aggregate is not None, aggregate=aggregate,
                 )
