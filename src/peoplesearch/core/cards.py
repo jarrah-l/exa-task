@@ -100,6 +100,10 @@ class CardSpec:
     lines: tuple[str, ...] = ()
     related: tuple[Related, ...] = ()
     max_chars: int = 600
+    # Rich cards: an "About:" excerpt from the entity's own text chunks, those whose metadata matches
+    # ``about_where`` (e.g. a person's profile, not the job chunks the graph card already lists).
+    about_where: dict[str, Any] = field(default_factory=dict)
+    about_chars: int = 400
 
     @classmethod
     def from_config(cls, c: dict[str, Any]) -> "CardSpec":
@@ -108,7 +112,8 @@ class CardSpec:
             past=r.get("past"), past_limit=r.get("past_limit"), recency=tuple(r.get("recency", ())),
             item=r.get("item"), prefix=r.get("prefix", ""), join=r.get("join", "; "), limit=r.get("limit"),
         ) for r in c.get("related", ()))
-        return cls(tuple(c.get("lines", ())), related, c.get("max_chars", 600))
+        return cls(tuple(c.get("lines", ())), related, c.get("max_chars", 600), dict(c.get("about_where", {})),
+                   c.get("about_chars", 400))
 
     def render(self, node: dict[str, Any], related: dict[str, list[dict[str, Any]]]) -> str:
         lines = [render(t, node) for t in self.lines]
@@ -124,3 +129,24 @@ class Cards:
     @classmethod
     def from_config(cls, cards: dict[str, Any]) -> "Cards":
         return cls({name: CardSpec.from_config(c) for name, c in cards.items()})
+
+
+class RichCards:
+    """Graph cards plus what only the documents say (a person's own summary, a company's description):
+    without it a reranker cannot tell an AI company from any other "Software Development" company."""
+
+    def __init__(self, graph, text, entities, cards: Cards):
+        self.graph = graph  # a GraphStore
+        self.text = text  # a TextStore
+        self.entities = entities
+        self.cards = cards
+
+    def __call__(self, target: str, ids) -> dict[str, str]:
+        cards = self.graph.cards(target, ids)
+        spec = self.cards.by_entity.get(target, CardSpec())
+        about: dict[str, str] = {}
+        for chunk in self.text.fetch(self.entities[target].collection, list(ids)):
+            if all(chunk.meta.get(k) == v for k, v in spec.about_where.items()):
+                about.setdefault(chunk.entity_id, chunk.text)
+        return {i: f"{card}\nAbout: {about[i][:spec.about_chars]}" if about.get(i) else card
+                for i, card in cards.items()}

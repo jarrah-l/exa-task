@@ -11,7 +11,7 @@ from people_domain import CATALOG, ENTITIES, PROMPT, compile_company_query, comp
 
 
 def _domain() -> Domain:
-    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, fallback_parser=None, resolver=None,
+    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, resolver=None,
                   llm_guidance=PROMPT.guidance, llm_examples=PROMPT.examples, llm_kind_notes=PROMPT.kind_notes)
 
 
@@ -38,7 +38,7 @@ def test_counted_company_cypher_aggregates_people():
           Constraint(field="industry", op=Op.MATCH, value=["ai"])]
     cypher, params = compile_company_query(cs, 10)
     assert re.search(r"count\(DISTINCT o_\d+\) AS count_", cypher) and "ORDER BY count_ DESC" in cypher
-    assert cypher.startswith("MATCH (n:Company)<-[")  # the counted constraint is matched, not merely tested
+    assert any(x.startswith("MATCH (n:Company)<-[") for x in cypher.splitlines())  # matched, not merely tested
     assert ["7"] in params.values()
 
 

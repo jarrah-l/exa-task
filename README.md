@@ -18,7 +18,7 @@ curl -G localhost:8000/search --data-urlencode "q=people that work at google"
 
 The OpenRouter key is read from `/Users/work_trial/query_router/open_router_key` (override with
 `OPENROUTER_KEY_FILE=...`). It is mounted as a Docker secret and never copied into the image or repo.
-Without a key the service runs with rule-based parsing only.
+Without a key every query is searched as plain text (hybrid search over the whole query).
 
 Local dev (API outside Docker, usually faster on a Mac): `make install && make dev`. Tests: `make test`.
 
@@ -66,10 +66,9 @@ query ─► parse ─────► resolve ──────────► 
 The pipeline holds no hand-written vocabulary. The LLM says what the user means, in their words; the
 data says which values exist; how a concept is matched depends only on the field's kind.
 
-1. **Parse** (`core/parsing.py`, `core/fallback_parser.py`). The LLM parser races a fallback
-   that only spots company and school names known to the corpus and searches the rest of the query
-   semantically. The LLM plan is used if it arrives within `PS_LLM_DEADLINE_MS` (650 ms). Late answers
-   still fill a cache. The prompt is generated from the catalog: fields grouped by kind, closed-set
+1. **Parse** (`core/parsing.py`). The LLM plan is used if it arrives within `PS_LLM_DEADLINE_MS`
+   (650 ms). Otherwise the fallback interprets nothing: it searches the whole query as text (hybrid
+   vector + BM25) and the reranker orders the result. Late answers still fill a cache. The prompt is generated from the catalog: fields grouped by kind, closed-set
    values and numeric percentiles taken from the data (`field_stats.json`), and a few general rules.
 2. **Plan** (`core/plan.py`). A list of typed constraints (`field op value`, temporal, hard/soft,
    negated) plus a residual `text_query`. This is the system's central data structure.

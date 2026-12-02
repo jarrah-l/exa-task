@@ -10,7 +10,7 @@ from pathlib import Path
 from peoplesearch.core.domain import Domain
 from peoplesearch.core.domain_config import DomainConfig
 from peoplesearch.core.entity_resolver import EntityResolver
-from peoplesearch.core.fallback_parser import FallbackParser
+from peoplesearch.core.cards import RichCards
 from peoplesearch.core.gazetteer import Gazetteer
 from peoplesearch.core.ingest import stats
 from peoplesearch.core.interfaces import TextStore
@@ -38,18 +38,20 @@ def resolver(config: DomainConfig, gazetteer: Gazetteer) -> EntityResolver:
 
 
 def build_domain(neo4j: Neo4jClient | None, text: TextStore | None, index_dir: Path,
-                 config: DomainConfig | None = None, gazetteer: Gazetteer | None = None) -> Domain:
+                 config: DomainConfig | None = None, gazetteer: Gazetteer | None = None,
+                 rich_cards: bool = False) -> Domain:
+    """``rich_cards``: reranker cards also carry an excerpt of the entity's own text (see ``core.cards``)."""
     config = config or load_config()
     s = config.schema
     resolve = resolver(config, gazetteer if gazetteer is not None else Gazetteer.load(index_dir / GAZETTEER_FILE))
+    graph = graph_store(config, neo4j)
     return Domain(
         name=config.name,
         catalog=s.catalog,
         entities=s.entities,
         default_target=s.default_target,
-        graph=graph_store(config, neo4j),
+        graph=graph,
         text=text,
-        fallback_parser=FallbackParser(resolve, s.catalog, s.default_target),
         resolver=resolve,
         llm_guidance=config.prompt.guidance,
         llm_examples=config.prompt.examples,
@@ -59,4 +61,5 @@ def build_domain(neo4j: Neo4jClient | None, text: TextStore | None, index_dir: P
         vocabs={name: VocabIndex.for_index_dir(index_dir, name) for name in sorted(
             {f.vocab for f in s.catalog if f.vocab})},
         field_stats=stats.load_stats(index_dir),
+        cards=RichCards(graph, text, s.entities, config.cards) if rich_cards else None,
     )

@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     data_dir: Path = Path("data")  # raw corpus files (people*.jsonl, companies*.jsonl)
     index_dir: Path = Path("var/lancedb")  # LanceDB lives on local disk; it is embedded, not a server
     domain_dir: Path | None = None  # a directory of domain data files; default: the bundled people domain
+    # LanceDB caches index pages (vector partitions, full-text posting lists, scalar index pages) in
+    # process memory. Its own defaults are several GB, so on a large index RSS climbs query after query
+    # until the container is killed. Bounded here; a larger cache only saves disk reads.
+    lance_index_cache_mb: int = 256
+    lance_metadata_cache_mb: int = 64
     # Persistent cache of API results (query embeddings, LLM plans), so reruns never pay twice.
     api_cache_path: Path = Path("var/api_cache.sqlite")
     # Optional groups of equivalent names, e.g. [["Facebook", "Meta"]] (see core/synonyms.py).
@@ -42,19 +47,28 @@ class Settings(BaseSettings):
     llm_api_key: str | None = None
     # The key is read from this file when llm_api_key is unset, so it never has to live in env/config.
     llm_api_key_file: Path | None = Path("/Users/work_trial/query_router/open_router_key")
-    # How long the pipeline waits for the LLM plan before falling back to the rule-based plan.
+    # How long the pipeline waits for the LLM plan before searching the whole query as text instead.
     llm_deadline_ms: int = 650
 
     # --- verification: a cross-encoder rescoring the fused top candidates against the query ---
     # On by default: in the ablation (122 industry/role queries) it lifted P@10 from 0.42 to 0.53 (main: 0.47) at a p95 of
     # ~530 ms. Requests can override with ?verify=.
     verify_enabled: bool = True
+    # rerank-2.5 measured against a matched base gave no gain (P@min 0.516 vs 0.524) and slower reranks.
     verify_model: str = "mongodb/rerank-3-lite"
     verify_depth: int = 30  # fused candidates rescored; 30 beat 50 cold (held-out P@10 0.499 vs 0.482)
     verify_weight: float = 0.5  # share of the blended score taken from the verifier
+    # Cards also carry up to 400 characters of profile summary / company description: more for the
+    # reranker to judge, but longer documents, so slower. Off until the sweep shows it pays for itself.
+    verify_rich_cards: bool = False
+    # Cut each card to this many characters before reranking (fewer tokens, ~30 ms faster at depth 30); None = whole card.
+    verify_max_chars: int | None = None
     # Whole-request latency budget; the verifier gets what parsing and retrieval left over.
     # 1000 so the verifier fits on most cold queries (target: uncached p90 under 1 s with reranking).
     total_deadline_ms: int = 1000
+    # Time the verifier always gets, even when that runs the request past total_deadline_ms. 0 = none.
+    # Off: a 400 ms floor pushed 23-28 of 122 cold queries over 1 s with no held-out gain (2026-12-02).
+    verify_min_ms: int = 0
 
     # --- search -----------------------------------------------------------
     default_k: int = 25
@@ -77,6 +91,9 @@ class Settings(BaseSettings):
     vector_from_query: bool = True
     # Latency: run text search on the raw query while the LLM parses, and reuse it when the plan allows.
     speculative_text: bool = False
+    # Experiment, off: text search mode ("vector") when the text query is made only of constraint values
+    # the parser normalised into concepts, so stemmed keywords can't match "developer" to "Development".
+    concept_text_mode: str | None = None
     # Show the LLM parser the vocabulary values that contain words of the query, so it can answer with
     # real values (resolved from stored vectors, no embedding call). Requests can override with ?hints=.
     vocab_hints: bool = False

@@ -41,7 +41,6 @@ class Domain:
     default_target: str
     graph: GraphStore
     text: TextStore
-    fallback_parser: QueryParser
     resolver: Resolver
     # Prompt material for the LLM parser: free-form guidance plus (query, plan-json) examples.
     llm_guidance: str = ""
@@ -59,6 +58,12 @@ class Domain:
 
     # Value vocabularies for TAGS fields, by name (see core.vocab); resolution skips any that are missing.
     vocabs: dict[str, VocabIndex] = field(default_factory=dict)
+    # Plain-text card per entity id for the verifier (reranker) to read, given the target type.
+    # Defaults to the graph store's own cards.
+    cards: Callable[[str, Sequence[str]], dict[str, str]] | None = None
+
+    def render_cards(self, target: str, ids: Sequence[str]) -> dict[str, str]:
+        return (self.cards or self.graph.cards)(target, ids)
 
     def entity(self, name: str | None) -> EntitySpec:
         return self.entities.get(name or self.default_target) or self.entities[self.default_target]

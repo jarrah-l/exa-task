@@ -1,7 +1,6 @@
 """The bundled people + companies domain, loaded once for tests, with helpers around its graph compiler."""
 
 from peoplesearch.core.entity_resolver import EntityResolver
-from peoplesearch.core.fallback_parser import FallbackParser
 from peoplesearch.core.gazetteer import Gazetteer
 from peoplesearch.domains import graph_store, load_config, resolver
 
@@ -30,7 +29,3 @@ def gazetteer(companies=None, schools=None) -> Gazetteer:
 
 def make_resolver(gaz: Gazetteer) -> EntityResolver:
     return resolver(CONFIG, gaz)
-
-
-def fallback_parser(gaz: Gazetteer) -> FallbackParser:
-    return FallbackParser(make_resolver(gaz), CATALOG, SCHEMA.default_target)

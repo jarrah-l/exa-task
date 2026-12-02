@@ -16,7 +16,7 @@ GAZ = gazetteer(companies={"apple": [("9", 50)]}, schools={"mit": [("mit", 5)]})
 
 
 def _domain(graph=None) -> Domain:
-    return Domain("t", CATALOG, ENTITIES, PERSON, graph=graph, text=None, fallback_parser=None,
+    return Domain("t", CATALOG, ENTITIES, PERSON, graph=graph, text=None,
                   resolver=make_resolver(GAZ), llm_guidance=PROMPT.guidance, llm_examples=PROMPT.examples,
                   llm_kind_notes=PROMPT.kind_notes)
 
@@ -139,3 +139,13 @@ def test_structural_nested_plans_compile_into_one_statement():
     assert cypher.count("EXISTS {") >= 2 and ["9"] in params.values() and ["Founder"] in params.values()
     variables = re.findall(r"\b([a-z]+_\d+)\b", cypher)
     assert variables and len(set(variables)) == len(set(variables))  # fresh names per subquery
+
+
+def test_nested_plans_become_preludes_that_anchor_the_outer_match():
+    plan = validate_plan(RAW, "q", _domain(), None, "llm")
+    plan.constraints[1].where.constraints[0].where.constraints[1].resolved = ["9"]
+    cypher, _, _ = compile_person_query(plan.constraints, 10)
+    lines = cypher.splitlines()
+    assert lines[0].startswith("CALL () {") and lines[1].startswith("CALL (k_")  # innermost first
+    assert re.search(r"o0\.key IN k_\d+", cypher)  # the outer MATCH starts from the collected keys
+    assert all(re.search(r"WITH n, k_\d+, k_\d+", x) for x in lines if x.startswith("WITH n"))

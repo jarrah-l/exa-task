@@ -39,6 +39,10 @@ class Params:
     def __init__(self) -> None:
         self.values: dict[str, Any] = {}
         self.names = 0
+        # Uncorrelated ``CALL { ... RETURN collect(key) AS k }`` blocks that run before the main MATCH,
+        # one per nested plan, and the list variables they bind (see ``CypherCompiler.precomputed``).
+        self.preludes: list[str] = []
+        self.lists: list[str] = []
 
     def __call__(self, value: Any) -> str:
         name = f"p{len(self.values)}"
@@ -189,7 +193,7 @@ class CypherCompiler:
                 conds = [f"{far}.{self.node(scope.far).key} IN {P(c.resolved)}"]
             elif c.where is not None:
                 rest = [x for x in c.where.constraints if not any(x is b for b in bound)]
-                conds = self.entity_conds(scope.far, rest, far, P)
+                conds = [f"{far}.{self.node(scope.far).key} IN {self.precomputed(scope.far, rest, P)}"] if rest else []
             else:
                 conds = [self.match_entity(c, far, scope.far, P)]
             for ic in bound:
@@ -216,11 +220,24 @@ class CypherCompiler:
         if m.match == "entity":
             node_type = ctx.type_of(m.on)
             if c.where is not None and c.resolved is None:  # a structural nested plan, compiled in place
-                return " AND ".join(self.entity_conds(node_type, c.where.constraints, var, P)) or "true"
+                return f"{var}.{self.node(node_type).key} IN {self.precomputed(node_type, c.where.constraints, P)}"
             if c.resolved is not None:
                 return f"{var}.{self.node(node_type).key} IN {P(c.resolved)}"
             return self.match_entity(c, var, node_type, P)
         return self.test(m, c, var, P)
+
+    def precomputed(self, node_type: str, constraints: Sequence[Constraint], P: Params) -> str:
+        """Compile a nested plan into a prelude that collects its matching keys once, and return the list
+        variable. Keeps the whole multi-hop query one statement while letting the outer MATCH start from
+        an index seek on those keys, instead of re-checking the nested pattern for every outer row."""
+        node, var = self.node(node_type), P.var("n")
+        conds = self.entity_conds(node_type, constraints, var, P)
+        out = P.var("k")
+        # Earlier preludes (this plan's own nested plans) are imported so their lists can be used here.
+        P.preludes.append(f"CALL ({', '.join(P.lists)}) {{ MATCH ({var}:{node.label})"
+                          + (f" WHERE {' AND '.join(conds)}" if conds else "") + f" RETURN collect({var}.{node.key}) AS {out} }}")
+        P.lists.append(out)
+        return out
 
     def match_entity(self, c: Constraint, var: str, node_type: str, P: Params) -> str:
         """Unresolved names: compared with the node's name properties after the same normalisation."""
@@ -334,8 +351,8 @@ class CypherCompiler:
         # Anchor the query on the most selective group (one naming specific entities), so Neo4j starts
         # from an index seek on those nodes instead of scanning every entity.
         # (Resolved value lists are not index seeks, so they don't anchor.)
-        groups.sort(key=lambda g: not any(c.resolved and self.model.get(c.field).match == "entity"
-                                          for c in g.constraints))
+        groups.sort(key=lambda g: not any((c.resolved or c.where is not None)
+                                          and self.model.get(c.field).match == "entity" for c in g.constraints))
         lines: list[str] = []
         carried: list[str] = []
         count = ", count_, examples" if counted is not None else ""
@@ -380,6 +397,10 @@ class CypherCompiler:
         fact_map = f"{NODE}{{{', '.join('.' + f for f in facts)}}}" if facts else "{}"
         lines.append(f"RETURN {NODE}.{node.key} AS id, {prior} AS prior, {fact_map} AS facts, groups{count}, soft "
                      f"ORDER BY {'count_ DESC, ' if counted is not None else ''}soft DESC, prior DESC LIMIT {P(limit)}")
+        if P.preludes:  # run first; every WITH carries their lists on
+            carry = "".join(", " + x for x in P.lists)
+            lines = P.preludes + [f"WITH {NODE}{carry}{line[len('WITH ' + NODE):]}" if line.startswith(f"WITH {NODE}")
+                                  else line for line in lines]
         return Compiled("\n".join(lines), P.values, groups, facts)
 
     def _count(self, far: str, far_type: str) -> str:

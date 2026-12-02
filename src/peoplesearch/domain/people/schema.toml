@@ -94,6 +94,8 @@ text_where = "in_corpus = true"
 # formats; "{xs#8}" joins the first 8 of a list.
 [cards.person]
 max_chars = 600
+# Rich cards (PS_VERIFY_RICH_CARDS) add the profile chunk; job chunks repeat what the card lists.
+about_where = { kind = "profile" }
 lines = ["{name}", "{headline}", "{total_months/12:.0f} years of experience"]
 
 [[cards.person.related]]

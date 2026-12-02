@@ -16,6 +16,7 @@ from peoplesearch.app import build_pipeline
 from peoplesearch.config import get_settings
 from peoplesearch.core.backends import Backends
 from peoplesearch.core.results import SearchResponse
+from peoplesearch.core.verify import RerankOverrides
 
 state: dict = {}
 
@@ -25,6 +26,7 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     state["pipeline"] = build_pipeline(settings)
     state["settings"] = settings
+    await state["pipeline"].warm_up()
     yield
     state.clear()
 
@@ -43,18 +45,43 @@ async def search(
     debug: bool = Query(False, description="also return a trace of every intermediate step"),
     verify: bool | None = Query(None, description="rescore the top candidates with the reranker (default: server setting)"),
     hints: bool | None = Query(None, description="show the parser vocabulary values matching the query's words (default: server setting)"),
+    rerank: str | None = Query(
+        None, description="rerank with this OpenRouter rerank model (turns the verifier on), or 'none' to turn it off"),
+    rerank_depth: int | None = Query(None, ge=1, le=500, description="how many fused candidates to rerank"),
+    rerank_weight: float | None = Query(
+        None, ge=0, le=1, description="share of the final score from the reranker (1 = reranker order only)"),
+    rerank_chars: int | None = Query(None, ge=50, le=4000, description="cut each reranked card to this many characters"),
+    deadline_ms: int | None = Query(
+        None, ge=100, le=30000, description="request latency budget the reranker must fit in (default: server)"),
 ) -> SearchResponse:
     try:
         chosen = Backends.parse(backends) if backends is not None else None
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    overrides = None
+    if rerank is not None and rerank.lower() == "none":
+        verify = False
+    elif any(v is not None for v in (rerank, rerank_depth, rerank_weight, rerank_chars)):
+        overrides = RerankOverrides(rerank, rerank_depth, rerank_weight, rerank_chars)
     return await state["pipeline"].search(q, k or state["settings"].default_k, target=type, backends=chosen,
-                                           debug=debug, verify=verify, hints=hints)
+                                           debug=debug, verify=verify, hints=hints, rerank=overrides,
+                                           deadline_ms=deadline_ms)
 
 
 @app.get("/health")
 async def health() -> dict:
-    return {"ok": "pipeline" in state}
+    """Liveness, plus the process's memory so growth across queries is easy to watch."""
+    out: dict = {"ok": "pipeline" in state}
+    try:
+        status = Path("/proc/self/status").read_text().splitlines()
+        fields = dict(line.split(":", 1) for line in status if ":" in line)
+        out["rss_mb"] = int(fields["VmRSS"].split()[0]) // 1024
+        out["threads"] = int(fields["Threads"])
+    except (OSError, KeyError, ValueError):  # not Linux
+        pass
+    if "pipeline" in state:
+        out["lance_cache_mb"] = round(state["pipeline"].domain.text.cache_bytes() / 2**20, 1)
+    return out
 
 
 @app.get("/", include_in_schema=False)
