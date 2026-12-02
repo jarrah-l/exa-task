@@ -14,8 +14,7 @@ import urllib.request
 from collections import defaultdict
 from pathlib import Path
 
-# Cloud sessions inject the key only for *.openrouter.ai, so they point this at www.openrouter.ai.
-API = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+API = "https://openrouter.ai/api/v1"
 
 
 class BudgetExceeded(RuntimeError):
