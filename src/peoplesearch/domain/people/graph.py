@@ -74,17 +74,45 @@ def _word_match(expr: str, value, P: _Params) -> str:
     return f"any(t IN {P(_terms(value))} WHERE {expr} CONTAINS (' ' + t))"
 
 
+def _anchored(c: Constraint) -> bool:
+    """Whether a constraint names specific entities (by name, or as a nested plan's collected keys), so a
+    query can start from an index seek on them."""
+    return (bool(c.resolved) or c.where is not None) and not _is_tags(c) and c.required and not c.negate
+
+
 def _precomputed(target: str, constraints: Sequence[Constraint], P: _Params) -> str:
     """Compile a nested plan into a prelude that collects its matching keys once, and return the list
     variable. Keeps the whole multi-hop query one statement while letting the outer MATCH start from
-    an index seek on those keys, instead of re-checking the nested pattern for every outer row."""
+    an index seek on those keys, instead of re-checking the nested pattern for every outer row.
+
+    When the nested plan names entities ("used to work at X"), the prelude's own MATCH starts from them
+    and walks out, rather than scanning every node of the target type and testing each one.
+    """
     node, key = (P.var("n"), "key") if target == COMPANY else (P.var("n"), "id")
     label = "Company" if target == COMPANY else "Person"
-    conds = _entity_conds(target, constraints, node, P)
+    match, first, rest = f"({node}:{label})", [], list(constraints)
+    if target == COMPANY:
+        anchor = next((c for c in rest if _scope_of(c) == STAFF and _anchored(c)), None)
+        if anchor is not None:
+            pattern, where = _staff_match(anchor, {"c": node}, P)
+            match, first = pattern.replace(f"({node})", f"({node}:Company)", 1), [where]
+            rest = [c for c in rest if c is not anchor]
+    else:
+        scoped = [c for c in rest if c.required and not c.negate and _scope_of(c) in (JOB, EDU)
+                  and CATALOG.get(c.field).kind is not FieldKind.TEXT and c.field in CONDITIONS]
+        group = next((g for g in _group(scoped) if any(_anchored(c) for c in g.constraints)), None)
+        if group is not None:
+            v = ({"p": node, "w": P.var("w"), "c": P.var("c")} if group.scope == JOB
+                 else {"p": node, "e": P.var("e"), "s": P.var("s")})
+            match = (f"({node}:Person)-[{v['w']}:WORKED_AT]->({v['c']}:Company)" if group.scope == JOB
+                     else f"({node}:Person)-[{v['e']}:STUDIED_AT]->({v['s']}:School)")
+            first = [x for x in [_temporal(group.temporal, v)] + [CONDITIONS[c.field](c, v, P) for c in group.constraints] if x]
+            rest = [c for c in rest if not any(c is g for g in group.constraints)]
+    conds = first + _entity_conds(target, rest, node, P)
     out = P.var("k")
     # Earlier preludes (this plan's own nested plans) are imported so their lists can be used here.
-    P.preludes.append(f"CALL ({', '.join(P.lists)}) {{ MATCH ({node}:{label})" + (f" WHERE {' AND '.join(conds)}" if conds else "")
-                      + f" RETURN collect({node}.{key}) AS {out} }}")
+    P.preludes.append(f"CALL ({', '.join(P.lists)}) {{ MATCH {match}" + (f" WHERE {' AND '.join(conds)}" if conds else "")
+                      + f" RETURN collect(DISTINCT {node}.{key}) AS {out} }}")
     P.lists.append(out)
     return out
 

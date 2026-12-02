@@ -141,7 +141,8 @@ def test_structural_nested_plans_compile_into_one_statement():
 
     assert PeopleGraph(None).inlines(employer)
     cypher, params, _ = compile_person_query(plan.constraints, 10)
-    assert cypher.count("EXISTS {") >= 2 and ["9"] in params.values() and ["Founder"] in params.values()
+    assert cypher.count("CALL (") == 2 and ["9"] in params.values() and ["Founder"] in params.values()
+    assert "MATCH (n_" in cypher and "(n_1:Company) WHERE EXISTS" not in cypher  # preludes start from the named keys
     variables = re.findall(r"\b([a-z]+_\d+)\b", cypher)
     assert variables and len(set(variables)) == len(set(variables))  # fresh names per subquery
 
