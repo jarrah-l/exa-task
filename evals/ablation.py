@@ -88,7 +88,11 @@ def run_combo(combo, queries, endpoint: str, k: int, send_type: bool, runs_dir: 
               tag: str = "ablation", params: dict | None = None, concurrency: int = 1) -> list[dict]:
     path = runs_dir / f"{tag}-{combo_name(combo)}.jsonl"
     cached = {} if fresh else {cache_key(line): line for line in load_jsonl(path) if not line.get("error")}
-    searcher = HttpSearcher(endpoint, send_type=send_type, extra_params={**(params or {}), "backends": ",".join(combo)})
+    request_params = {**(params or {}), "backends": ",".join(combo)}
+    searcher = HttpSearcher(endpoint, send_type=send_type, extra_params=request_params)
+    # Cached results only count when they were fetched with the same request settings (lines saved
+    # before settings were recorded are trusted, so existing caches stay usable).
+    settings = {"params": request_params, "send_type": send_type}
     aliases = load_aliases()
 
     def search(q: dict) -> dict:
@@ -96,12 +100,12 @@ def run_combo(combo, queries, endpoint: str, k: int, send_type: bool, runs_dir: 
         return {"query_id": q["query_id"], "query": q["query"], "entity_type": q["entity_type"],
                 "ranked": [graded_id(r, q["entity_type"], aliases) for r in results],
                 "labels": [r.label for r in results], "partial": [], "k": k,
-                "latency_ms": round(latency_ms, 1), "concurrency": concurrency, "error": error}
+                "latency_ms": round(latency_ms, 1), "concurrency": concurrency, "settings": settings, "error": error}
 
     hits = {}
     for q, _ in queries:
         hit = cached.get(cache_key(q))
-        if hit is not None and hit.get("k", 0) >= k:
+        if hit is not None and hit.get("k", 0) >= k and hit.get("settings", settings) == settings:
             hits[q["query_id"]] = {**hit, "query_id": q["query_id"]}
     todo = [q for q, _ in queries if q["query_id"] not in hits]
     fetched = {}
