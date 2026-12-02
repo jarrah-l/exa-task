@@ -109,3 +109,23 @@ def test_person_employer_filters_on_nested_company_ids():
     c = Constraint(field="employer", op=Op.WHERE, value=[], where=sub, resolved=["c1", "c2"], temporal=Temporal.CURRENT)
     cypher, params, _ = compile_person_query([c], 10)
     assert ".key IN" in cypher and ["c1", "c2"] in params.values()
+
+
+def test_role_at_the_linking_company_is_checked_on_the_link_not_the_nested_query():
+    # "companies founded by ex-Apple people": Founder (any time) is the job here, Apple is a former job.
+    founders = QueryPlan(query="q", target=PERSON, constraints=[
+        Constraint(field="seniority", op=Op.IN, value=["Founder"]),
+        Constraint(field="employer", op=Op.IN, value=["Apple"], resolved=["9"], temporal=Temporal.FORMER),
+    ])
+    link = Constraint(field="employee", op=Op.WHERE, value=[], where=founders)
+    graph = RecordingGraph()
+    graph.bound_on_link = __import__("peoplesearch.domain.people.graph", fromlist=["x"]).bound_on_link
+    domain = _domain(graph)
+    pipeline = SearchPipeline(domain, parser=None, executor=Executor(domain))
+    from peoplesearch.core.backends import Backends
+
+    plan = QueryPlan(query="q", target=COMPANY, constraints=[link])
+    asyncio.run(pipeline._resolve(plan, Backends()))
+    assert [c.field for c in graph.calls[0][1]] == ["employer"]  # Founder left out of the nested query
+    cypher, params = compile_company_query(plan.constraints, 10)
+    assert "w_.seniority IN" in cypher and ["Founder"] in params.values() and ["p1"] in params.values()

@@ -109,26 +109,33 @@ def _staff_match(c: Constraint, v: dict, P: _Params, person: str = "") -> tuple[
             f"w_.is_current{founder} AND {school}")
 
 
-def _employee_match(c: Constraint, company: str, P: _Params, person: str) -> tuple[str, str]:
-    """A person from the nested plan (``c.resolved``) holding a job at ``company``.
+def bound_on_link(c: Constraint) -> list[Constraint]:
+    """The nested plan's job facts that describe the person's job at the *linking* company.
 
-    The nested plan's job-level facts that are not tied to another employer (seniority, function...) must
-    hold on that same job: "companies whose CTO studied at MIT" needs the CTO job to be at this company,
-    not elsewhere. Facts grouped with an employer of their own ("a former Airbnb product manager") stay on
-    that job. Which facts bind follows from the catalog (scope and links), not from field names.
+    For ``employee`` (a company's people), job facts (seniority, function...) that are not tied to an
+    employer of their own describe the role at this company: "companies founded by ex-Googlers" is a
+    Founder job here plus a former job at Google. A fact shares the time frame of a nested employer
+    only when the plan gives both the same explicit temporal ("a former Airbnb product manager").
+    These are checked on the linking job, not when the nested plan runs. Derived from the catalog
+    (scope and links), not from field names.
     """
+    if c.field != "employee" or c.where is None:
+        return []
+    inner = [ic for ic in c.where.constraints if ic.required and not ic.negate and _scope_of(ic) == JOB]
+    anchored = {ic.temporal for ic in inner if CATALOG.get(ic.field).links}
+    return [ic for ic in inner if not CATALOG.get(ic.field).links and CATALOG.get(ic.field).kind is not FieldKind.TEXT
+            and (ic.temporal is Temporal.ANY or ic.temporal not in anchored)]
+
+
+def _employee_match(c: Constraint, company: str, P: _Params, person: str) -> tuple[str, str]:
+    """A person from the nested plan (``c.resolved``) whose job at ``company`` satisfies the facts
+    ``bound_on_link`` assigns to it."""
     v = {"p": person, "w": "w_", "c": company}
-    conds = [f"{person}.id IN {P(c.resolved or [])}"]
-    inner = [ic for ic in (c.where.constraints if c.where is not None else [])
-             if ic.required and not ic.negate and _scope_of(ic) == JOB]
-    for g in _group(inner):
-        if any(CATALOG.get(ic.field).links for ic in g.constraints):
-            continue
-        bound = [ic for ic in g.constraints if CATALOG.get(ic.field).kind is not FieldKind.TEXT]
-        if bound:
-            conds += [x for x in [_temporal(g.temporal, v)] + [CONDITIONS[ic.field](ic, v, P) for ic in bound] if x]
+    conds = [] if c.resolved is None else [f"{person}.id IN {P(c.resolved)}"]
+    for ic in bound_on_link(c):
+        conds += [x for x in (_temporal(ic.temporal, v), CONDITIONS[ic.field](ic, v, P)) if x]
     conds += [x for x in [_temporal(c.temporal, v)] if x]
-    return f"({company})<-[w_:WORKED_AT]-({person}:Person)", " AND ".join(conds)
+    return f"({company})<-[w_:WORKED_AT]-({person}:Person)", " AND ".join(conds) or "true"
 
 
 def _staff(c: Constraint, v: dict, P: _Params) -> str:
@@ -408,6 +415,9 @@ class PeopleGraph:
         self.db = client
 
     # ---- read ----
+
+    def bound_on_link(self, c: Constraint) -> list[Constraint]:
+        return bound_on_link(c)
 
     def find(self, target: str, constraints: Sequence[Constraint], limit: int) -> list[GraphHit]:
         if target == COMPANY:

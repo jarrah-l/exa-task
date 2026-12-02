@@ -52,11 +52,12 @@ plan = '''{"target": "company", "constraints": [
  "text_query": null, "limit": 10}'''
 
 [[examples]]
-query = "designers at companies that employ a former Airbnb product manager"
+query = "designers at companies whose head of product used to work at Airbnb"
 plan = '''{"target": "person", "constraints": [
   {"field": "title", "op": "match", "value": ["designer"], "temporal": "current", "required": true},
   {"field": "employer", "op": "where", "temporal": "current", "required": true, "value": {"constraints": [
     {"field": "employee", "op": "where", "temporal": "current", "required": true, "value": {"constraints": [
-      {"field": "function", "op": "in", "value": ["Product"], "temporal": "former", "required": true},
+      {"field": "seniority", "op": "in", "value": ["Head"], "temporal": "current", "required": true},
+      {"field": "function", "op": "in", "value": ["Product"], "temporal": "current", "required": true},
       {"field": "employer", "op": "in", "value": ["Airbnb"], "temporal": "former", "required": true}]}}]}}],
  "text_query": null}'''

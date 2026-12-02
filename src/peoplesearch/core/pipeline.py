@@ -155,9 +155,18 @@ class SearchPipeline:
             plan = await run_in_threadpool(self.tags.resolve, plan)
         return plan
 
-    async def _run_nested(self, c: Constraint, backends: Backends) -> list[str]:
-        """Ids of the entities satisfying ``c.where`` (a resolved plan), for the outer graph query."""
+    async def _run_nested(self, c: Constraint, backends: Backends) -> list[str] | None:
+        """Ids of the entities satisfying ``c.where`` (a resolved plan), for the outer graph query;
+        None when every nested fact is checked on the linking record instead."""
         sub = c.where
+        # Facts the graph checks on the linking record itself (e.g. a role held at the outer entity)
+        # are left out here; they don't describe the nested entity on its own.
+        bound = getattr(self.domain.graph, "bound_on_link", lambda _: [])(c)
+        if bound:
+            sub = sub.with_constraints([x for x in sub.constraints if not any(x is b for b in bound)])
+            if not sub.constraints and not sub.text_query:
+                trace.record("nested", field=c.field, target=sub.target, total=None, note="checked on the link only")
+                return None  # no condition on the nested entity beyond the linking record
         ex = route(sub, self.domain.catalog, backends)
         limit = NESTED_TEXT_LIMIT if ex.text_query else self.executor.max_graph_candidates
         retrieval = await run_in_threadpool(self.executor.retrieve, ex, limit)
