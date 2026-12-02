@@ -16,7 +16,7 @@ from peoplesearch.core.ranking import RankWeights
 from peoplesearch.core.target import TargetChooser
 from peoplesearch.core.resolution import TagResolver
 from peoplesearch.core.routing import route
-from peoplesearch.domain.people import build_domain
+from peoplesearch.domains import build_domain, load_config
 from peoplesearch.core.synonyms import Synonyms
 from peoplesearch.infra.disk_cache import DiskCache
 from peoplesearch.infra.embedders import make_embedder
@@ -97,7 +97,8 @@ def make_value_embedder(settings: Settings):
 
 def build_pipeline(settings: Settings) -> SearchPipeline:
     neo4j, text = make_stores(settings)
-    domain = build_domain(neo4j, text, settings.index_dir, rich_cards=settings.verify_rich_cards)
+    domain = build_domain(neo4j, text, settings.index_dir, load_config(settings.domain_dir),
+                          rich_cards=settings.verify_rich_cards)
     def warm_text_query(plan) -> None:
         text_query = route(plan, domain.catalog).text_query
         if text_query:

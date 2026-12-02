@@ -31,15 +31,17 @@ def main() -> None:
 
     if args.cmd == "ingest":
         from peoplesearch.app import make_stores
-        from peoplesearch.domain.people.ingest.build import input_fingerprint, is_current, run_ingest
+        from peoplesearch.domains import DEFAULT_DOMAIN, load_config
+        from peoplesearch.ingest import input_fingerprint, is_current, run_ingest
 
         neo4j, text = make_stores(settings)
         neo4j.wait_until_ready()
-        fp = input_fingerprint(settings.data_dir, f"openai:{settings.embed_model}")
+        fp = input_fingerprint(settings.data_dir, f"openai:{settings.embed_model}", settings.domain_dir or DEFAULT_DOMAIN)
         if args.if_needed and is_current(settings.index_dir, fp, neo4j):
             logging.info("index is up to date; skipping ingest")
             return
-        print(json.dumps(run_ingest(settings.data_dir, settings.index_dir, neo4j, text, fp), indent=2))
+        config = load_config(settings.domain_dir)
+        print(json.dumps(run_ingest(config, settings.data_dir, settings.index_dir, neo4j, text, fp), indent=2))
         # Fresh vocabularies make any older local vectors stale: rebuild them, or drop them.
         print(json.dumps(build_local_vectors(settings), indent=2))
     elif args.cmd == "vocab-local":

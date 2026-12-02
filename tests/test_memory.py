@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from peoplesearch.infra.lance_store import LanceTextStore
-from tests.test_trace import HashEmbedder
+from test_trace import HashEmbedder
 
 STATUS = Path("/proc/self/status")
 

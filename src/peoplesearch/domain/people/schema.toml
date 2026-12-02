@@ -3,24 +3,121 @@
 # Each field says which backend evaluates it (graph | text | expand), how it may be queried (ops: in,
 # match, range, similar), which entity types it constrains, and its kind, which decides how a query
 # concept is resolved against the data (see core/catalog.py FieldKind). The LLM prompt is rendered
-# from this file. A new graph field also needs its condition in domain/people/graph.py.
+# from this file. Each graph field's `graph` table says how it is evaluated in the graph (see
+# [graph] below and core/graph_model.py); no field needs code.
 #
 # Fields sharing a scope must hold on the same related record: "job" (one position), "education"
-# (one degree), "staff" (one of a company's current people).
+# (one degree), "staff" (one of a company's people).
 
 default_target = "person"
+
+# ---- graph model: node types, relationships, and the scopes fields are evaluated in ----
+# Node types share names with entity types where they are results. `key` is the unique id property,
+# `names` the properties a name lookup matches ("[]" marks a list), normalised with names.toml's rules.
+[graph.nodes.person]
+label = "Person"
+key = "id"
+prior = "prior"
+display = ["name", "headline", "title", "company", "location", "linkedin_url", "duplicate_ids"]
+
+[graph.nodes.company]
+label = "Company"
+key = "key"
+names = ["name_norm", "aliases[]"]
+name_rules = "company"
+compact_names = true
+prior = "prior"
+# Only real company records are results; stub employers exist for joins and expansion only.
+results_where = "in_corpus"
+# One company can be split across several records (two "Amazon"s), so counts go by name.
+count_by = "name"
+indexes = ["name_norm", "in_corpus"]
+display = ["name", "industry", "size_range", "website", "hq"]
+
+[graph.nodes.school]
+label = "School"
+key = "key"
+names = ["name"]
+name_rules = "school"
+name_match = ["key"]  # the key is the folded name
+display = ["name"]
+
+# `current` is the boolean property saying the relationship holds now (temporal current/past/former).
+# `evidence` names the properties shown when a relationship is the reason a result matched.
+[graph.relationships.job]
+type = "WORKED_AT"
+from = "person"
+to = "company"
+current = "is_current"
+evidence = { title = "title", from = "from_year", to = "to_year" }
+
+[graph.relationships.education]
+type = "STUDIED_AT"
+from = "person"
+to = "school"
+evidence = { title = "degree", from = "from_year", to = "to_year" }
+
+# A scope walks a relationship from the target entity ("reverse" walks it backwards: a company's people).
+[graph.scopes]
+job = { relationship = "job", count_label = "employers" }
+education = { relationship = "education", count_label = "schools" }
+staff = { relationship = "job", reverse = true, count_label = "current employees" }
+
+# Field graph mappings (`graph = {...}` on each field):
+#   on        node (the entity itself), link (the scope's relationship) or far (the node at its other end)
+#   property  the property tested
+#   match     entity (resolved keys, else names) | in | words (word-prefix on a padded string) |
+#             contains | range | values (list property holds a resolved value; `unresolved` lists the
+#             tests used when nothing resolved)
+#   scale     a range value is multiplied by it before comparing (years asked, months stored)
+#   show      the property shown as evidence, when it differs from `property`
+#   via / where  a shorthand for a nested plan on another field: `where` constraints with "$value"
+#             standing for this constraint's value
 
 [entities.person]
 description = "individual people (profiles, employees, executives...)"
 collection = "person_chunks"
 # Profile chunks describe the person now; position chunks carry their own is_current.
 temporal_where = { current = "is_current = true", past = "is_current = false", former = "is_current = false" }
+# Job chunks carry their employer's key, so a role search can stay on the employer the graph matched.
+chunk_links = { job = "company_key" }
 
 [entities.company]
 description = "companies / organisations"
 collection = "company_docs"
 # Only real company records are results; stub employers exist for joins and expansion only.
 text_where = "in_corpus = true"
+
+# ---- evidence cards: the plain-text facts a verifier reads about each candidate (core/cards.py) ----
+# `lines` are templates over the entity's properties; `related` lists records reached through a scope,
+# current ones first, then the most recent past ones. A line or [segment] with an empty placeholder is
+# left out; "{a|b|?}" takes the first non-empty of a, b, else the literal "?"; "{x/12:.0f}" divides and
+# formats; "{xs#8}" joins the first 8 of a list.
+[cards.person]
+max_chars = 600
+# Rich cards (PS_VERIFY_RICH_CARDS) add the profile chunk; job chunks repeat what the card lists.
+about_where = { kind = "profile" }
+lines = ["{name}", "{headline}", "{total_months/12:.0f} years of experience"]
+
+[[cards.person.related]]
+scope = "job"
+require_any = ["title", "name"]
+current = "Current: {title|?} at {name|?}[ ({industry})] ({from_year|?}-now)"
+past = "Past: {title|?} at {name|?}[ ({industry})] ({from_year|?}-{to_year|?})"
+past_limit = 3
+recency = ["to_year", "from_year"]
+
+[[cards.person.related]]
+scope = "education"
+require_any = ["name"]
+item = "{name}[ ({degree})]"
+prefix = "Education: "
+join = "; "
+limit = 3
+
+[cards.company]
+max_chars = 600
+lines = ["{name}", "{industry}", "Tags: {categories#8}", "Headcount: {employees|size_range}", "Founded {founded_year}"]
 
 # ---- person: employment (all fields in scope "job" must match the same position) ----
 [[fields]]
@@ -34,6 +131,7 @@ temporal = true
 example = '["Google"]'
 kind = "entity"
 links = "company"
+graph = { on = "far", match = "entity" }
 
 # The role is matched semantically (embeddings + BM25 over job and profile text), not by title
 # keywords, so "sales leader" finds "VP, Commercial Sales" without enumerating title variants.
@@ -47,6 +145,7 @@ scope = "job"
 temporal = true
 example = '["backend engineer"]'
 kind = "text"
+graph = { on = "link", property = "title_norm", match = "words" }
 
 [[fields]]
 name = "seniority"
@@ -60,6 +159,7 @@ kind = "closed"
 # Fallback list; the prompt shows the data's own values (field_stats.json) once ingested.
 allowed_values = ["C-Level", "President/Vice President", "Vice President", "Founder", "Owner", "Partner",
                   "Head", "Director", "Manager", "Senior", "Specialist", "Intern"]
+graph = { on = "link", property = "seniority", match = "in" }
 
 [[fields]]
 name = "function"
@@ -74,6 +174,7 @@ allowed_values = ["Engineering and Technical", "General Management", "Marketing"
                   "Product", "Finance & Accounting", "Design", "Operations", "Education", "Research",
                   "Project Management", "Human Resources", "Legal", "Customer Service", "Administrative",
                   "Medical", "Real Estate", "Trades", "Other"]
+graph = { on = "link", property = "function", match = "in" }
 
 [[fields]]
 name = "employer_industry"
@@ -86,6 +187,8 @@ temporal = true
 example = '["insurance"]'
 kind = "tags"
 vocab = "company_tags"
+graph = { on = "far", property = "tags", match = "values", show = "industry", unresolved = [
+  { property = "industry_norm", match = "words" }, { property = "categories", match = "contains" }] }
 
 [[fields]]
 name = "employer_size"
@@ -97,6 +200,7 @@ scope = "job"
 temporal = true
 example = "[50, 500]"
 kind = "number"
+graph = { on = "far", property = "employees", match = "range" }
 
 # ---- person: education ----
 [[fields]]
@@ -108,6 +212,7 @@ targets = ["person"]
 scope = "education"
 example = '["Stanford University"]'
 kind = "entity"
+graph = { on = "far", match = "entity" }
 
 [[fields]]
 name = "degree"
@@ -118,6 +223,7 @@ targets = ["person"]
 scope = "education"
 example = '["phd", "doctor"]'
 kind = "text"
+graph = { on = "link", property = "degree_norm", match = "words" }
 
 [[fields]]
 name = "graduation_year"
@@ -128,6 +234,7 @@ targets = ["person"]
 scope = "education"
 example = "[2000, 2010]"
 kind = "number"
+graph = { on = "link", property = "to_year", match = "range" }
 
 # ---- person: profile ----
 [[fields]]
@@ -138,6 +245,7 @@ ops = ["match"]
 targets = ["person"]
 example = '["berlin"]'
 kind = "place"
+graph = { on = "node", property = "location_norm", match = "contains", show = "location", evidence = "Based in {value}" }
 
 [[fields]]
 name = "years_experience"
@@ -147,6 +255,7 @@ ops = ["range"]
 targets = ["person"]
 example = "[5, null]"
 kind = "number"
+graph = { on = "node", property = "total_months", match = "range", scale = 12 }
 
 # ---- company ----
 [[fields]]
@@ -158,6 +267,8 @@ targets = ["company"]
 example = '["insurance"]'
 kind = "tags"
 vocab = "company_tags"
+graph = { on = "node", property = "tags", match = "values", show = "industry", unresolved = [
+  { property = "industry_norm", match = "words" }, { property = "categories", match = "contains" }] }
 
 [[fields]]
 name = "headcount"
@@ -166,6 +277,7 @@ description = "company employee count range"
 ops = ["range"]
 targets = ["company"]
 kind = "number"
+graph = { on = "node", property = "employees", match = "range" }
 
 [[fields]]
 name = "founded_year"
@@ -174,6 +286,7 @@ description = "year range the company was founded"
 ops = ["range"]
 targets = ["company"]
 kind = "number"
+graph = { on = "node", property = "founded_year", match = "range" }
 
 [[fields]]
 name = "total_funding"
@@ -183,6 +296,7 @@ ops = ["range"]
 targets = ["company"]
 example = "[2000000, null]"
 kind = "number"
+graph = { on = "node", property = "total_funding", match = "range", format = "money" }
 
 [[fields]]
 name = "revenue"
@@ -191,6 +305,7 @@ description = "annual revenue in USD"
 ops = ["range"]
 targets = ["company"]
 kind = "number"
+graph = { on = "node", property = "revenue", match = "range", format = "money" }
 
 [[fields]]
 name = "company_location"
@@ -199,6 +314,7 @@ description = "where the company is headquartered"
 ops = ["match"]
 targets = ["company"]
 kind = "place"
+graph = { on = "node", property = "location_norm", match = "contains", show = "hq" }
 
 [[fields]]
 name = "company"
@@ -208,6 +324,7 @@ ops = ["in"]
 targets = ["company"]
 kind = "entity"
 links = "company"
+graph = { on = "node", match = "entity" }
 
 # The company's people, described by a nested person plan ("companies whose CTO studied at MIT").
 # The nested plan's job-level facts (seniority, function) must hold on the job at this company.
@@ -221,6 +338,7 @@ scope = "staff"
 temporal = true
 kind = "entity"
 links = "person"
+graph = { on = "far" }
 
 # Companies described through their people ("companies that hired ex-Uber engineers").
 [[fields]]
@@ -232,6 +350,8 @@ targets = ["company"]
 scope = "staff"
 example = '["Uber"]'
 kind = "entity"
+graph = { via = "employee", temporal = "current", where = [
+  { field = "employer", op = "in", value = "$value", temporal = "past" }] }
 
 [[fields]]
 name = "staff_school"
@@ -242,6 +362,8 @@ targets = ["company"]
 scope = "staff"
 example = '["Stanford University"]'
 kind = "entity"
+graph = { via = "employee", temporal = "current", where = [
+  { field = "school", op = "in", value = "$value" }] }
 
 [[fields]]
 name = "founder_school"
@@ -252,6 +374,9 @@ targets = ["company"]
 scope = "staff"
 example = '["Stanford University"]'
 kind = "entity"
+graph = { via = "employee", temporal = "current", where = [
+  { field = "seniority", op = "in", value = ["Founder"] },
+  { field = "school", op = "in", value = "$value" }] }
 
 # ---- either: resolved by searching company descriptions, then joined in the graph ----
 [[fields]]

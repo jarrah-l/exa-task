@@ -11,8 +11,8 @@ from peoplesearch.core.plan import Constraint, Op, QueryPlan
 from peoplesearch.core.pipeline import SearchPipeline
 from peoplesearch.core.resolution import TagResolver
 from peoplesearch.core.vocab import VocabIndex
-from peoplesearch.domain.people.catalog import CATALOG
-from peoplesearch.domain.people.graph import compile_company_query, compile_person_query
+from people_domain import CATALOG
+from people_domain import compile_company_query, compile_person_query
 
 # Three orthogonal axes: "ai", "bank", "food". Values sit at known angles from them.
 AXES = {"artificial intelligence": [1, 0, 0], "banking": [0, 1, 0], "restaurants": [0, 0, 1]}
@@ -89,7 +89,7 @@ def test_unavailable_or_no_match_falls_back_with_note(tmp_path):
 def test_cypher_exact_when_resolved_else_keywords():
     resolved = Constraint(field="industry", op=Op.MATCH, value=["ai"], resolved=["ai", "machine learning"])
     cypher, params = compile_company_query([resolved], 10)
-    assert "any(t IN c.tags WHERE t IN $p0)" in cypher and params["p0"] == ["ai", "machine learning"]
+    assert "any(t IN n.tags WHERE t IN $p0)" in cypher and params["p0"] == ["ai", "machine learning"]
     cypher, _ = compile_company_query([Constraint(field="industry", op=Op.MATCH, value=["ai"])], 10)
     assert "industry_norm CONTAINS" in cypher and ".tags" not in cypher
     cypher, _, _ = compile_person_query(

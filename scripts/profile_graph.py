@@ -13,9 +13,12 @@ import statistics
 import time
 
 from peoplesearch.config import get_settings
+from peoplesearch.core.catalog import Backend
 from peoplesearch.core.plan import QueryPlan
-from peoplesearch.domain.people.graph import PeopleGraph, compile_company_query, compile_person_query
+from peoplesearch.domains import graph_store, load_config
 from peoplesearch.infra.neo4j_client import Neo4jClient
+
+CONFIG = load_config(get_settings().domain_dir)
 
 
 def pct(xs: list[float], q: float) -> float:
@@ -25,9 +28,8 @@ def pct(xs: list[float], q: float) -> float:
 
 def graph_constraints(plan: QueryPlan):
     """The constraints the executor sends to the graph (its own nested plans stay inside)."""
-    from peoplesearch.domain.people.catalog import CATALOG
-
-    return [c for c in plan.constraints if (s := CATALOG.get(c.field)) is not None and s.backend.value == "graph"]
+    catalog = CONFIG.schema.catalog
+    return [c for c in plan.constraints if (s := catalog.get(c.field)) is not None and s.backend is Backend.GRAPH]
 
 
 def main() -> None:
@@ -42,7 +44,7 @@ def main() -> None:
     args = ap.parse_args()
     s = get_settings()
     db = Neo4jClient(s.neo4j_uri, s.neo4j_user, s.neo4j_password)
-    graph = PeopleGraph(db)
+    graph = graph_store(CONFIG, db)
     session = db.driver.session()
 
     def timed(cypher: str, params: dict) -> dict:
@@ -95,10 +97,8 @@ def main() -> None:
         if not cons:
             continue
         t = time.perf_counter()
-        if plan.target == "company":
-            cypher, params = compile_company_query(cons, args.candidates)
-        else:
-            cypher, params, _ = compile_person_query(cons, args.candidates)
+        q = graph.compiler.compile(plan.target, cons, args.candidates)
+        cypher, params = q.cypher, q.params
         compile_ms = (time.perf_counter() - t) * 1000
         t = time.perf_counter()
         session.run("EXPLAIN " + cypher, params).consume()

@@ -1,13 +1,13 @@
 """Counted ("the most", "how many", "top N") relationship constraints: parsing, validation, ranking, Cypher."""
 
+import re
+
 from peoplesearch.core.domain import Domain
 from peoplesearch.core.interfaces import GraphHit, TextHit
 from peoplesearch.core.parsing import render_prompt, validate_plan
 from peoplesearch.core.plan import Aggregate, Constraint, Op
 from peoplesearch.core.ranking import fuse
-from peoplesearch.domain.people.catalog import CATALOG, ENTITIES
-from peoplesearch.domain.people.graph import compile_company_query
-from peoplesearch.domain.people import PROMPT
+from people_domain import CATALOG, ENTITIES, PROMPT, compile_company_query, compile_person_query
 
 
 def _domain() -> Domain:
@@ -37,8 +37,8 @@ def test_counted_company_cypher_aggregates_people():
     cs = [Constraint(field="staff_past_employer", op=Op.IN, value=["Meta"], resolved=["7"], aggregate=Aggregate.COUNT),
           Constraint(field="industry", op=Op.MATCH, value=["ai"])]
     cypher, params = compile_company_query(cs, 10)
-    assert "count(DISTINCT m_) AS n" in cypher and "ORDER BY n DESC" in cypher
-    assert "EXISTS" not in cypher  # the counted constraint is matched, not merely tested
+    assert re.search(r"count\(DISTINCT o_\d+\) AS count_", cypher) and "ORDER BY count_ DESC" in cypher
+    assert any(x.startswith("MATCH (n:Company)<-[") for x in cypher.splitlines())  # matched, not merely tested
     assert ["7"] in params.values()
 
 
@@ -56,12 +56,11 @@ def test_countability_comes_from_the_schema():
 
 
 def test_counted_person_cypher_counts_distinct_employers():
-    from peoplesearch.domain.people.graph import compile_person_query
     cs = [Constraint(field="employer", op=Op.IN, value=["Google", "Meta"], resolved=["1", "7"],
                      aggregate=Aggregate.COUNT),
           Constraint(field="location", op=Op.MATCH, value=["san francisco"])]
     cypher, _, _ = compile_person_query(cs, 10)
-    assert "count(DISTINCT c0.name) AS n" in cypher and "ORDER BY n DESC" in cypher
+    assert "count(DISTINCT o0.name) AS count_" in cypher and "ORDER BY count_ DESC" in cypher
 
 
 def test_with_text_the_text_query_decides_who_qualifies_and_count_orders():

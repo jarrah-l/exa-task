@@ -5,7 +5,7 @@ import pytest
 from peoplesearch.core.backends import Backends
 from peoplesearch.core.plan import Constraint, Op, QueryPlan
 from peoplesearch.core.routing import route
-from peoplesearch.domain.people.catalog import CATALOG
+from people_domain import CATALOG
 
 
 def _plan() -> QueryPlan:

@@ -13,7 +13,7 @@ from peoplesearch.core.plan import Constraint, Op, QueryPlan
 from peoplesearch.core.ranking import Fused
 from peoplesearch.core.routing import ExecutionPlan
 from peoplesearch.core.verify import RerankOverrides, Verifier, needs_verification
-from peoplesearch.domain.people.graph import company_card, person_card
+from people_domain import CONFIG
 from peoplesearch.infra.reranker import CachedScorer, parse_scores
 
 
@@ -216,11 +216,19 @@ def test_api_passes_verify_param():
 
 # ---------------------------------------------------------------- cards and reranker
 
+def person_card(person, jobs, schools):
+    return CONFIG.cards.by_entity["person"].render(person, {"job": jobs, "education": schools})
+
+
+def company_card(company):
+    return CONFIG.cards.by_entity["company"].render(company, {})
+
+
 def test_person_card_lists_current_and_three_recent_past_jobs():
-    jobs = [{"title": "CTO", "company": "Acme", "industry": "Software", "from": 2020, "current": True}] + [
-        {"title": f"Eng{y}", "company": "Co", "from": y, "to": y + 1, "current": False} for y in range(2010, 2015)]
-    card = person_card({"person": {"name": "Ada", "headline": "Builder", "total_months": 150}, "jobs": jobs,
-                        "schools": [{"school": "MIT", "degree": "BS"}, {"school": None, "degree": None}]})
+    jobs = [{"title": "CTO", "name": "Acme", "industry": "Software", "from_year": 2020, "_current": True}] + [
+        {"title": f"Eng{y}", "name": "Co", "from_year": y, "to_year": y + 1, "_current": False} for y in range(2010, 2015)]
+    card = person_card({"name": "Ada", "headline": "Builder", "total_months": 150}, jobs,
+                       [{"name": "MIT", "degree": "BS"}, {"name": None, "degree": None}])
     assert "Current: CTO at Acme (Software) (2020-now)" in card
     assert card.count("Past:") == 3 and "Eng2014 at Co (2014-2015)" in card and "Eng2010" not in card
     assert "12 years of experience" in card and "Education: MIT (BS)" in card and len(card) <= 600
@@ -290,7 +298,7 @@ def test_cached_scorer_only_sends_unseen_documents():
 
 def test_card_renderer_adds_profile_text_only():
     from peoplesearch.core.interfaces import TextHit
-    from peoplesearch.domain.people.cards import CardRenderer
+    from peoplesearch.core.cards import RichCards
 
     class Graph:
         def cards(self, target, ids):
@@ -301,7 +309,7 @@ def test_card_renderer_adds_profile_text_only():
             return [TextHit("p1", "p1:job", "a job", 0.0, {"kind": "position"}),
                     TextHit("p1", "p1:profile", "builds ML systems", 0.0, {"kind": "profile"})]
 
-    assert CardRenderer(Graph(), Text())("person", ["p1", "p2"]) == {
+    assert RichCards(Graph(), Text(), CONFIG.schema.entities, CONFIG.cards)("person", ["p1", "p2"]) == {
         "p1": "facts p1\nAbout: builds ML systems", "p2": "facts p2"}
 
 

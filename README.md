@@ -98,17 +98,23 @@ Each result carries graph facts and text snippets as evidence, ready for a later
 
 ```
 src/peoplesearch/
-  core/            generic pipeline: plan, catalog, routing, executor, ranking, parsing (no corpus knowledge)
-  infra/           LanceDB hybrid store, Neo4j client, embedders
-  domain/people/   everything specific to this corpus: schema.toml (entity types and fields), vocab, normalisation,
-                   graph schema + Cypher compiler, gazetteer, ingest,
-                   prompt.toml (parser guidance, per-kind notes, worked examples: data, not code)
+  core/            generic pipeline: plan, catalog, graph model, routing, executor, ranking, parsing, gazetteer,
+                   entity resolution, record mapping (no corpus knowledge)
+  infra/           LanceDB hybrid store, Neo4j client and generic Cypher compiler, embedders
+  domain/people/   data files only, everything specific to this corpus:
+                     schema.toml  entity types, fields, graph model (nodes, relationships, scopes, how each
+                                  field is tested in the graph) and evidence cards
+                     ingest.toml  how raw records become nodes, relationships and text chunks (JMESPath)
+                     names.toml   name and place normalisation
+                     prompt.toml  parser guidance, per-kind notes, worked examples
   api/             FastAPI app
   app.py           composition root (the only place concrete implementations are chosen)
+  domains.py, ingest.py  wiring a domain directory to the stores; PS_DOMAIN_DIR picks another domain
 ```
 
-To add a filterable attribute: add a `[[fields]]` entry (with its `kind`) to `domain/people/schema.toml` and a
-condition to `CONDITIONS` in `domain/people/graph.py`. The LLM prompt picks it up from the catalog automatically.
+To add a filterable attribute: add a `[[fields]]` entry (with its `kind` and `graph` mapping) to
+`domain/people/schema.toml`, and the property to `ingest.toml` if it is new. No code changes; the LLM prompt
+picks it up from the catalog automatically.
 
 ## Configuration
 

@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     # --- data & storage ---------------------------------------------------
     data_dir: Path = Path("data")  # raw corpus files (people*.jsonl, companies*.jsonl)
     index_dir: Path = Path("var/lancedb")  # LanceDB lives on local disk; it is embedded, not a server
+    domain_dir: Path | None = None  # a directory of domain data files; default: the bundled people domain
     # LanceDB caches index pages (vector partitions, full-text posting lists, scalar index pages) in
     # process memory. Its own defaults are several GB, so on a large index RSS climbs query after query
     # until the container is killed. Bounded here; a larger cache only saves disk reads.

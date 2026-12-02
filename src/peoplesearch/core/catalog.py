@@ -1,7 +1,8 @@
 """Field catalog: the contract between a domain and the generic pipeline.
 
 Each ``FieldSpec`` says which backend evaluates a field and how it may be queried. The router reads only this; the LLM parser renders it into its prompt. Adding a
-new filterable attribute to the system is therefore one catalog entry plus its compiler clause.
+new filterable attribute to the system is one catalog entry in the domain's schema, with its graph mapping
+(``core.graph_model``) for a graph field.
 """
 
 from __future__ import annotations

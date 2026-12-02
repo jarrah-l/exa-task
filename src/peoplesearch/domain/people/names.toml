@@ -1,0 +1,42 @@
+# How names and places of this corpus are normalised, at ingest and at query time (core/names.py).
+# Using the same rules on both sides is what makes exact lookups work: a query's "Service Now" and the
+# data's "ServiceNow, Inc." must normalise to comparable keys.
+
+# Company names: parentheticals ("(acquired by X)") and trailing legal suffixes are dropped.
+[rules.company]
+drop_parenthetical = true
+strip_trailing = ["inc", "inc.", "llc", "l.l.c.", "ltd", "ltd.", "limited", "corp", "corp.", "corporation", "co",
+                  "co.", "company", "plc", "gmbh", "ag", "sa", "bv", "pbc", "lp", "llp", "holdings", "group"]
+
+# School names: stored folded; short forms people use are derived mechanically at ingest:
+# 'University of California, Berkeley' -> 'berkeley', 'Stanford University' -> 'stanford',
+# 'Massachusetts Institute of Technology' -> 'mit'.
+[rules.school]
+[rules.school.aliases]
+strip = ["^(the |united states |university of )|( university| college| school)$"]
+strip_passes = 2
+min_length = 4
+comma_tail = true
+acronym_min_words = 3
+acronym_skip = ["of", "the", "and", "at", "for", "in"]
+
+# Place aliases -> canonical place strings matched against normalised locations.
+[places.aliases]
+"sf" = ["san francisco"]
+"san fran" = ["san francisco"]
+"bay area" = ["san francisco bay area", "bay area"]
+"silicon valley" = ["san francisco bay area", "bay area"]
+"nyc" = ["new york"]
+"new york city" = ["new york"]
+"la" = ["los angeles"]
+"us" = ["united states"]
+"usa" = ["united states"]
+"united states" = ["united states"]
+"uk" = ["united kingdom"]
+
+# Metro areas: a location naming one of `cities` is also tagged with `tags` at ingest, so "bay area"
+# matches SF/Oakland/... profiles.
+[[places.metros]]
+tags = ["san francisco bay area", "bay area"]
+cities = ["san francisco", "oakland", "berkeley", "san jose", "palo alto", "mountain view", "menlo park",
+          "sunnyvale", "redwood city", "san mateo"]

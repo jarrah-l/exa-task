@@ -14,6 +14,7 @@ dependencies = [
   "openai>=1.40",
   "rapidfuzz>=3.9",
   "httpx>=0.27",  # reranker client (infra/reranker.py)
+  "jmespath>=1.0",  # value expressions in a domain's ingest.toml
 ]
 
 [project.optional-dependencies]
