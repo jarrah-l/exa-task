@@ -6,7 +6,10 @@ neighbour over their embeddings. Two files per vocabulary, rows in the same orde
     <dir>/<name>.values.json   [{"value": str, "count": int}, ...]
     <dir>/<name>.npy           float32 (n, dim), each row L2-normalised, so a dot product is a cosine
 
-Optionally a third, ``<name>.local.npy``, holds the same values embedded by a small in-process model
+Optionally ``<name>.carriers.json`` lists, for every record carrying values (e.g. every company), the
+row numbers of its values. Value co-occurrence comes from it (``VocabIndex.siblings``).
+
+Optionally ``<name>.local.npy``, holds the same values embedded by a small in-process model
 (see ``write_local_vectors``), used to show the parser candidate values before it answers.
 """
 
@@ -32,7 +35,8 @@ class TextEmbedder(Protocol):
 LOCAL_SUFFIX = ".local"
 
 
-def write_vocabulary(name: str, counts: Counter, embedder: TextEmbedder, out_dir: Path, chunk: int = 4096) -> int:
+def write_vocabulary(name: str, counts: Counter, embedder: TextEmbedder, out_dir: Path, chunk: int = 4096,
+                     carriers: Sequence[Sequence[str]] | None = None) -> int:
     """Write the vocabulary ``name`` for ``counts`` (value -> occurrences) and return its size.
 
     Embedding is chunked into a memory-mapped array, so peak memory is one chunk, not the whole matrix
@@ -42,6 +46,10 @@ def write_vocabulary(name: str, counts: Counter, embedder: TextEmbedder, out_dir
     values = sorted(counts)
     (out_dir / f"{name}.values.json").write_text(
         json.dumps([{"value": v, "count": counts[v]} for v in values], ensure_ascii=False))
+    if carriers is not None:
+        row = {v: i for i, v in enumerate(values)}
+        rows = [sorted({row[v] for v in vs if v in row}) for vs in carriers]
+        (out_dir / f"{name}.carriers.json").write_text(json.dumps([r for r in rows if r], separators=(",", ":")))
     _write_vectors(out_dir / f"{name}.npy", values, embedder, chunk, name)
     return len(values)
 

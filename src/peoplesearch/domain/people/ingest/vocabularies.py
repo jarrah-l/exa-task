@@ -18,15 +18,21 @@ from .records import Corpus
 VOCAB_DIR = "vocab"
 
 
-def company_tag_counts(corpus: Corpus) -> Counter:
-    """Tag -> number of companies (in-corpus and stub employers) carrying it."""
-    return Counter(tag for c in corpus.companies.values() for tag in c["tags"])
+def company_tags(corpus: Corpus) -> list[list[str]]:
+    """The tags of every company (in-corpus and stub employers)."""
+    return [c["tags"] for c in corpus.companies.values()]
 
 
-SOURCES: dict[str, Callable[[Corpus], Counter]] = {"company_tags": company_tag_counts}
+# Vocabulary name -> the value lists of the records carrying it (counts and co-occurrence come from these).
+SOURCES: dict[str, Callable[[Corpus], list[list[str]]]] = {"company_tags": company_tags}
 
 
 def build_all(corpus: Corpus, catalog: FieldCatalog, embedder: TextEmbedder, index_dir: Path) -> dict[str, int]:
     """Write every vocabulary the catalog asks for under ``<index_dir>/vocab``; returns name -> size."""
     names = sorted({f.vocab for f in catalog if f.kind is FieldKind.TAGS and f.vocab})
-    return {name: write_vocabulary(name, SOURCES[name](corpus), embedder, index_dir / VOCAB_DIR) for name in names}
+    sizes = {}
+    for name in names:
+        carriers = SOURCES[name](corpus)
+        counts = Counter(v for vs in carriers for v in vs)
+        sizes[name] = write_vocabulary(name, counts, embedder, index_dir / VOCAB_DIR, carriers=carriers)
+    return sizes

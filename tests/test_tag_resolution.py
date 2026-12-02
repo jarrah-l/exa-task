@@ -207,3 +207,27 @@ def test_stale_local_vectors_are_ignored(tmp_path):
     vocab = write_vocab(tmp_path)
     np.save(tmp_path / "vocab" / "company_tags.local.npy", np.ones((2, 3), dtype=np.float32))
     assert VocabIndex.for_index_dir(tmp_path, "company_tags").has_local is False
+
+
+def test_siblings_and_share_come_from_value_co_occurrence(tmp_path):
+    from collections import Counter
+
+    from peoplesearch.core.vocab_build import write_vocabulary
+
+    class Embed:
+        def embed(self, texts):
+            return np.stack([_unit(dict(VALUES)[t]) for t in texts])
+
+    # Records: three carry ai (two also machine learning), one carries only machine learning, and
+    # robotics mostly sits elsewhere.
+    carriers = [["ai", "machine learning"], ["ai", "machine learning"], ["ai", "robotics"], ["machine learning"],
+                ["robotics"], ["robotics"], ["pizza"], ["fintech"]]
+    counts = Counter(v for vs in carriers for v in vs)
+    write_vocabulary("company_tags", counts, Embed(), tmp_path / "vocab", carriers=carriers)
+    vocab = VocabIndex.for_index_dir(tmp_path, "company_tags")
+    assert vocab.share("ai") == 3 / 8
+    assert vocab.siblings(["ai"], 0.5, 10) == ["machine learning"]  # 2 of its 3 carriers carry ai; robotics 1 of 3
+
+    resolver = TagResolver(CATALOG, {"company_tags": vocab}, FakeEmbed(), tau=0.99, sibling_share=0.5, max_share=0.2)
+    plan = resolver.resolve(_plan(("employer_industry", ["ai"])))
+    assert plan.constraints[0].resolved == ["ai", "machine learning"]  # exact value kept despite its share

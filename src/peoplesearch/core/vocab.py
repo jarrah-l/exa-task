@@ -42,6 +42,9 @@ class VocabIndex:
         self._counts: list[int] = []
         self._vectors: np.ndarray | None = None
         self._local_file = directory / f"{name}.local.npy"
+        self._carriers_file = directory / f"{name}.carriers.json"
+        self._carriers: list[list[int]] = []  # per record: rows of the values it carries
+        self._carried_by: list[list[int]] = []  # per value row: the records carrying it
         self._local: np.ndarray | None = None  # same values embedded by the in-process model, if built
         self._by_value: dict[str, int] = {}  # lower-cased value -> row
         self._by_word: dict[str, list[int]] = {}  # word -> rows whose value contains it
@@ -77,6 +80,13 @@ class VocabIndex:
                         self._local = local
                     else:
                         log.warning("vocabulary %r: local vectors are stale (%d rows); ignored", self.name, len(local))
+                if self._carriers_file.exists():
+                    self._carriers = json.loads(self._carriers_file.read_text())
+                    self._carried_by = [[] for _ in self._values]
+                    for record, rows in enumerate(self._carriers):
+                        for r in rows:
+                            if r < len(self._values):
+                                self._carried_by[r].append(record)
                 self._by_value = {v.lower(): i for i, v in enumerate(self._values)}
                 self._padded = [" " + " ".join(words(v)) + " " for v in self._values]
                 by_word: dict[str, list[int]] = defaultdict(list)
@@ -118,6 +128,30 @@ class VocabIndex:
         top = np.argpartition(-sims, min(limit, len(sims)) - 1)[:limit]
         top = top[np.argsort(-sims[top], kind="stable")]
         return [(self._values[i], float(sims[i]), self._counts[i]) for i in top]
+
+    def share(self, value: str) -> float | None:
+        """Fraction of the carrying records that carry ``value``; None without carrier data."""
+        i = self._by_value.get(value.lower()) if self.available else None
+        if i is None or not self._carriers:
+            return None
+        return len(self._carried_by[i]) / len(self._carriers)
+
+    def siblings(self, values: list[str], min_share: float, limit: int) -> list[str]:
+        """Values most of whose carriers already carry one of ``values``: narrower or sibling labels
+        that co-occur with them ("health technology" alongside "healthcare"). A broad parent fails the
+        test because most of its carriers are elsewhere. Best overlap first; empty without carrier data."""
+        if not self.available or not self._carriers:
+            return []
+        rows = {self._by_value[v.lower()] for v in values if v.lower() in self._by_value}
+        admitted = {rec for r in rows for rec in self._carried_by[r]}
+        overlap: dict[int, int] = {}
+        for rec in admitted:
+            for r in self._carriers[rec]:
+                if r not in rows:
+                    overlap[r] = overlap.get(r, 0) + 1
+        ratio = {r: n / len(self._carried_by[r]) for r, n in overlap.items()}
+        keep = sorted((r for r, x in ratio.items() if x >= min_share), key=lambda r: (-ratio[r], -len(self._carried_by[r])))
+        return [self._values[r] for r in keep[:limit]]
 
     def vector(self, value: str) -> np.ndarray | None:
         """The stored embedding of an exact value (as spelled by ``has``)."""
