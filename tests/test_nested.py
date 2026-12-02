@@ -98,7 +98,7 @@ def test_employee_link_binds_unanchored_job_facts_to_the_same_job():
     ])
     link = Constraint(field="employee", op=Op.WHERE, value=[], where=founders, resolved=["p1", "p2"])
     cypher, params = compile_company_query([link], 10)
-    assert re.search(r"\(c\)<-\[(w_\d+):WORKED_AT\]-\(m_\d+:Person\)", cypher)
+    assert re.search(r"\((?:c|n_\d+:Company)\)<-\[(w_\d+):WORKED_AT\]-\(m_\d+:Person\)", cypher)
     assert ".seniority IN" in cypher and ["Founder"] in params.values()
     # The Apple job's own facts stay with that job (checked when the nested plan ran), not this one.
     assert ".function" not in cypher and ["Product"] not in params.values()
@@ -141,7 +141,8 @@ def test_structural_nested_plans_compile_into_one_statement():
 
     assert PeopleGraph(None).inlines(employer)
     cypher, params, _ = compile_person_query(plan.constraints, 10)
-    assert cypher.count("EXISTS {") >= 2 and ["9"] in params.values() and ["Founder"] in params.values()
+    assert cypher.count("CALL (") == 2 and ["9"] in params.values() and ["Founder"] in params.values()
+    assert "MATCH (n_" in cypher and "(n_1:Company) WHERE EXISTS" not in cypher  # preludes start from the named keys
     variables = re.findall(r"\b([a-z]+_\d+)\b", cypher)
     assert variables and len(set(variables)) == len(set(variables))  # fresh names per subquery
 
@@ -154,3 +155,60 @@ def test_nested_plans_become_preludes_that_anchor_the_outer_match():
     assert lines[0].startswith("CALL () {") and lines[1].startswith("CALL (k_")  # innermost first
     assert re.search(r"c0\.key IN k_\d+", cypher)  # the outer MATCH starts from the collected keys
     assert all(re.search(r"WITH p, k_\d+, k_\d+", x) for x in lines if x.startswith("WITH p"))
+
+
+def test_nested_plans_with_any_text_fact_are_executed_not_inlined():
+    from peoplesearch.domain.people.graph import PeopleGraph
+
+    sub = QueryPlan(query="q", target=PERSON, constraints=[
+        Constraint(field="employer", op=Op.IN, value=["Google"], resolved=["9"], temporal=Temporal.FORMER),
+        Constraint(field="title", op=Op.MATCH, value=["engineer"], required=False),
+    ])
+    assert not PeopleGraph(None).inlines(Constraint(field="employee", op=Op.WHERE, value=[], where=sub))
+
+
+def test_nested_results_carry_the_chain_and_rank_by_link_count():
+    plan = validate_plan(RAW, "q", _domain(), None, "llm")
+    plan.constraints[1].where.constraints[0].where.constraints[1].resolved = ["9"]
+    cypher, _, _ = compile_person_query(plan.constraints, 10)
+    assert "via: head([e IN kv_" in cypher and "links DESC" in cypher and "<- " in cypher
+    company = validate_plan(RAW["constraints"][1]["value"] | {"target": "company"}, "q", _domain(), "company", "llm")
+    company.constraints[0].where.constraints[1].resolved = ["9"]
+    cypher, _ = compile_company_query(company.constraints, 10)
+    assert "AS chain" in cypher and "links DESC" in cypher
+
+
+
+def test_linking_company_is_not_the_nested_plans_own_employer():
+    # "companies founded by ex-Apple people": Apple must not qualify through its own staff.
+    ex_apple = QueryPlan(query="q", target=PERSON, constraints=[
+        Constraint(field="employer", op=Op.IN, value=["Apple"], resolved=["9"], temporal=Temporal.FORMER)])
+    link = Constraint(field="employee", op=Op.WHERE, value=[], where=ex_apple)
+    cypher, params = compile_company_query([link], 10)
+    keys = [k for k, v in params.items() if v == ["9"]]
+    assert any(re.search(rf"NOT \w+\.key IN \${k}\b", cypher) for k in keys)
+
+
+def test_named_staff_facts_start_from_the_named_entities():
+    # "companies employing Berkeley alumni who used to work at Airbnb": one prelude per named fact,
+    # each walking out from the school or company rather than checking every company's staff.
+    cons = [Constraint(field="staff_school", op=Op.IN, value=["Berkeley"], resolved=["berkeley"]),
+            Constraint(field="staff_past_employer", op=Op.IN, value=["Airbnb"], resolved=["9"])]
+    cypher, _ = compile_company_query(cons, 10)
+    assert cypher.count("CALL (") == 2 and "EXISTS" not in cypher
+    assert re.search(r"c\.key IN k_\d+ AND c\.key IN k_\d+", cypher)
+
+
+def test_warmup_replays_cached_plans_through_the_graph_and_skips_bad_ones():
+    import json
+
+    from peoplesearch.core.warmup import warm_graph
+
+    graph = RecordingGraph()
+    graph.inlines = lambda c: False
+    blobs = [json.dumps(RAW).encode(), b"not json", json.dumps({"target": "person", "constraints": []}).encode()]
+    assert warm_graph(_domain(graph), blobs, 10) == 1
+    (target, constraints), = graph.calls
+    assert target == PERSON
+    nested = next(c for c in constraints if c.where is not None)
+    assert nested.resolved == []  # executed separately at search time, so it arrives as ids

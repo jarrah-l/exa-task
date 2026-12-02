@@ -35,3 +35,9 @@ class DiskCache:
     def put(self, key: str, value: bytes) -> None:
         with self._lock:
             self._db.execute(f"INSERT OR REPLACE INTO {self.table} (key, value) VALUES (?, ?)", (key, value))
+
+    def recent_values(self, limit: int) -> list[bytes]:
+        """The most recently written values, newest first."""
+        with self._lock:
+            rows = self._db.execute(f"SELECT value FROM {self.table} ORDER BY rowid DESC LIMIT ?", (limit,)).fetchall()
+        return [r[0] for r in rows]
