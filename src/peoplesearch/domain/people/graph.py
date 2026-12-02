@@ -39,6 +39,10 @@ class _Params:
         self.values: dict[str, Any] = {}
 
         self.names = 0
+        # Uncorrelated ``CALL { ... RETURN collect(key) AS k }`` blocks that run before the main MATCH,
+        # one per nested plan, and the list variables they bind (see ``_precomputed``).
+        self.preludes: list[str] = []
+        self.lists: list[str] = []
 
     def __call__(self, value: Any) -> str:
         name = f"p{len(self.values)}"
@@ -70,9 +74,34 @@ def _word_match(expr: str, value, P: _Params) -> str:
     return f"any(t IN {P(_terms(value))} WHERE {expr} CONTAINS (' ' + t))"
 
 
+def _precomputed(target: str, constraints: Sequence[Constraint], P: _Params) -> str:
+    """Compile a nested plan into a prelude that collects its matching keys once, and return the list
+    variable. Keeps the whole multi-hop query one statement while letting the outer MATCH start from
+    an index seek on those keys, instead of re-checking the nested pattern for every outer row."""
+    node, key = (P.var("n"), "key") if target == COMPANY else (P.var("n"), "id")
+    label = "Company" if target == COMPANY else "Person"
+    conds = _entity_conds(target, constraints, node, P)
+    out = P.var("k")
+    # Earlier preludes (this plan's own nested plans) are imported so their lists can be used here.
+    P.preludes.append(f"CALL ({', '.join(P.lists)}) {{ MATCH ({node}:{label})" + (f" WHERE {' AND '.join(conds)}" if conds else "")
+                      + f" RETURN collect({node}.{key}) AS {out} }}")
+    P.lists.append(out)
+    return out
+
+
+def _with_preludes(cypher: str, P: _Params) -> str:
+    """Put the preludes first and carry their list variables through every WITH."""
+    if not P.preludes:
+        return cypher
+    carry = "".join(", " + x for x in P.lists)
+    cypher = cypher.replace("\nWITH p,", f"\nWITH p{carry},").replace("\nWITH p ", f"\nWITH p{carry} ")
+    cypher = cypher.replace("\nWITH c,", f"\nWITH c{carry},").replace("\nWITH c ", f"\nWITH c{carry} ")
+    return "\n".join(P.preludes) + "\n" + cypher
+
+
 def _employer(c: Constraint, v: dict, P: _Params) -> str:
     if c.where is not None and c.resolved is None:  # a structural nested plan, compiled in place
-        return " AND ".join(_entity_conds(COMPANY, c.where.constraints, v["c"], P)) or "true"
+        return f"{v['c']}.key IN {_precomputed(COMPANY, c.where.constraints, P)}"
     if c.resolved is not None and c.where is not None:
         return f"{v['c']}.key IN {P(c.resolved)}"
     if c.resolved:
@@ -151,7 +180,7 @@ def _employee_match(c: Constraint, company: str, P: _Params, person: str) -> tup
         conds = [f"{person}.id IN {P(c.resolved)}"]
     else:
         rest = [x for x in (c.where.constraints if c.where is not None else []) if not any(x is b for b in bound)]
-        conds = _entity_conds(PERSON, rest, person, P)
+        conds = [f"{person}.id IN {_precomputed(PERSON, rest, P)}"] if rest else []
     for ic in bound:
         conds += [x for x in (_temporal(ic.temporal, v), CONDITIONS[ic.field](ic, v, P)) if x]
     conds += [x for x in [_temporal(c.temporal, v)] if x]
@@ -347,7 +376,7 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
     # Anchor the query on the most selective group (one naming specific entities), so Neo4j starts
     # from an index seek on those companies/schools instead of scanning every person.
     # (Resolved tag lists are not index seeks, so they don't anchor.)
-    groups.sort(key=lambda g: not any(c.resolved and not _is_tags(c) for c in g.constraints))
+    groups.sort(key=lambda g: not any((c.resolved or c.where is not None) and not _is_tags(c) for c in g.constraints))
     counted = _counted(constraints)
     lines: list[str] = []
     carried: list[str] = []
@@ -375,7 +404,7 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
     lines.append(f"WITH p, [{', '.join(group_vars)}] AS groups{count_vars}, {' + '.join(soft) or '0'} AS soft")
     lines.append(f"RETURN p.id AS id, p.prior AS prior, p.location AS location, groups{count_vars}, soft "
                  f"ORDER BY {'n DESC, ' if counted is not None else ''}soft DESC, prior DESC LIMIT {P(limit)}")
-    return "\n".join(lines), P.values, groups
+    return _with_preludes("\n".join(lines), P), P.values, groups
 
 
 def compile_company_query(constraints: Sequence[Constraint], limit: int) -> tuple[str, dict]:
@@ -407,7 +436,7 @@ def compile_company_query(constraints: Sequence[Constraint], limit: int) -> tupl
     lines.append(f"RETURN c.key AS id, c.prior AS prior, soft{carried}, c{{.industry, .employees, .founded_year, "
                  ".total_funding, .revenue} AS facts")
     lines.append(f"ORDER BY {order}soft DESC, prior DESC LIMIT {P(limit)}")
-    return "\n".join(lines), P.values
+    return _with_preludes("\n".join(lines), P), P.values
 
 
 def _fmt_span(g: dict) -> str:
