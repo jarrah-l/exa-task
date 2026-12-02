@@ -32,7 +32,7 @@ EmbedQueries = Callable[[Sequence[str]], np.ndarray]
 class TagResolver:
     def __init__(self, catalog: FieldCatalog, vocabs: Mapping[str, VocabIndex], embed: EmbedQueries,
                  tau: float = 0.7, limit: int = 300, local_embed: EmbedQueries | None = None,
-                 hint_neighbours: int = 8, sibling_share: float | None = None, max_share: float | None = None):
+                 hint_neighbours: int = 8, sibling_share: float | None = None):
         self.catalog = catalog
         self.vocabs = vocabs
         self.embed = embed
@@ -40,10 +40,8 @@ class TagResolver:
         self.limit = limit
         self.local_embed = local_embed  # in-process model for hints; None means word matches only
         self.hint_neighbours = hint_neighbours
-        # Optional, both tuned on train: admit values most of whose carriers the matches already cover
-        # (sibling_share), and drop similarity-only matches carried by more than max_share of records.
+        # Optional: also admit values most of whose carriers the matches already cover.
         self.sibling_share = sibling_share
-        self.max_share = max_share
 
     def _tag_constraints(self, plan: QueryPlan) -> list[tuple[Constraint, VocabIndex, list[str]]]:
         found = []
@@ -85,11 +83,8 @@ class TagResolver:
         events = []
         for c, vocab, ps in usable:
             matched: dict[str, float] = {}
-            exact = {vocab.has(p) for p in ps} - {None}
             for p in ps:
                 top = vocab.match(vectors[(vocab.name, p)], self.tau, self.limit)
-                if self.max_share is not None:  # a very common label admits too much on similarity alone
-                    top = [t for t in top if t[0] in exact or (vocab.share(t[0]) or 0.0) <= self.max_share]
                 events.append({"field": c.field, "phrase": p, "embedded": p in missing,
                                "top": [{"value": v, "similarity": round(s, 4), "count": n} for v, s, n in top[:10]],
                                "matches": len(top)})

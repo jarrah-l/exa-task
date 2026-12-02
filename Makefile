@@ -7,7 +7,7 @@ Q ?= people that work at google
 up: ## Start Neo4j + API in Docker (ingests on first run), then wait until the API answers
 	@[ -n "$(wildcard data/*.zip data/*.jsonl)" ] || { echo "Put 5k_connected.zip (or the .jsonl files) in ./data first"; exit 1; }
 	@mkdir -p .secrets var && touch .secrets/no_key
-	@[ "$(KEY_FILE)" != ".secrets/no_key" ] || echo "No OpenRouter key at $(OPENROUTER_KEY_FILE): LLM parser disabled, rules only"
+	@[ "$(KEY_FILE)" != ".secrets/no_key" ] || echo "No OpenRouter key at $(OPENROUTER_KEY_FILE): LLM parser disabled, every query is searched as plain text"
 	OPENROUTER_KEY_FILE=$(KEY_FILE) docker compose up -d --build
 	@echo "Waiting for the API (first run embeds the corpus and builds the indexes)..."
 	@until curl -sf localhost:8000/health >/dev/null; do sleep 3; done

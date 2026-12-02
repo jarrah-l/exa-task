@@ -9,7 +9,7 @@ KEY_FILE="${OPENROUTER_KEY_FILE:-/Users/work_trial/query_router/open_router_key}
 if [ ! -f "$KEY_FILE" ]; then
   mkdir -p .secrets && : > .secrets/no_key
   KEY_FILE=.secrets/no_key
-  echo "No OpenRouter key found: LLM parser disabled, rules only"
+  echo "No OpenRouter key found: LLM parser disabled, every query is searched as plain text"
 fi
 export OPENROUTER_KEY_FILE="$KEY_FILE"
 
