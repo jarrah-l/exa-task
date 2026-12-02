@@ -14,6 +14,11 @@ class Settings(BaseSettings):
     # --- data & storage ---------------------------------------------------
     data_dir: Path = Path("data")  # raw corpus files (people*.jsonl, companies*.jsonl)
     index_dir: Path = Path("var/lancedb")  # LanceDB lives on local disk; it is embedded, not a server
+    # LanceDB caches index pages (vector partitions, full-text posting lists, scalar index pages) in
+    # process memory. Its own defaults are several GB, so on a large index RSS climbs query after query
+    # until the container is killed. Bounded here; a larger cache only saves disk reads.
+    lance_index_cache_mb: int = 256
+    lance_metadata_cache_mb: int = 64
     # Persistent cache of API results (query embeddings, LLM plans), so reruns never pay twice.
     api_cache_path: Path = Path("var/api_cache.sqlite")
     # Optional groups of equivalent names, e.g. [["Facebook", "Meta"]] (see core/synonyms.py).
