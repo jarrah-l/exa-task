@@ -24,6 +24,12 @@ Usage:
   python ablation.py --sets sets/*.jsonl --rescore        # re-score saved runs after judging
   python ablation.py --sets sets/*.jsonl --concurrency 8  # quality run; latency only comparable at equal concurrency
 
+Rerankers are a second dimension: ``--rerank none cohere/rerank-5-fast ...`` runs each combination
+once per rerank model (``none`` = the verifier off, the baseline), sending ``&rerank=<model>``; add
+e.g. ``--param rerank_depth=20 --param rerank_chars=300`` for depth and card length. Each run line also
+keeps the service's ``rerank`` report, so the summary adds rerank p50/p95 ms (only calls the service did
+not answer from its score cache), fallback rate and $/query.
+
 Re-scoring after new labels or metric changes needs no service and makes no paid calls: --rescore
 reads the saved ranked lists, and a normal run also reuses every cached query, so only new queries
 (or a --fresh run after a service change) hit the service.
@@ -84,11 +90,23 @@ def cache_key(query: dict) -> tuple[str, str]:
     return query["query"], query["entity_type"]
 
 
+def variant_name(combo: tuple[str, ...], rerank: str | None) -> str:
+    """e.g. "vector+lexical+graph" or "vector+lexical+graph rerank=cohere/rerank-5-fast"."""
+    return f"{combo_name(combo)} rerank={rerank}" if rerank else combo_name(combo)
+
+
+def run_path(runs_dir: Path, tag: str, name: str) -> Path:
+    return runs_dir / f"{tag}-{name.replace(' rerank=', '~').replace('/', '_')}.jsonl"
+
+
 def run_combo(combo, queries, endpoint: str, k: int, send_type: bool, runs_dir: Path, fresh: bool,
-              tag: str = "ablation", params: dict | None = None, concurrency: int = 1) -> list[dict]:
-    path = runs_dir / f"{tag}-{combo_name(combo)}.jsonl"
+              tag: str = "ablation", params: dict | None = None, concurrency: int = 1,
+              rerank: str | None = None) -> list[dict]:
+    path = run_path(runs_dir, tag, variant_name(combo, rerank))
     cached = {} if fresh else {cache_key(line): line for line in load_jsonl(path) if not line.get("error")}
     request_params = {**(params or {}), "backends": ",".join(combo)}
+    if rerank:
+        request_params["rerank"] = rerank
     searcher = HttpSearcher(endpoint, send_type=send_type, extra_params=request_params)
     # Cached results only count when they were fetched with the same request settings (lines saved
     # before settings were recorded are trusted, so existing caches stay usable).
@@ -96,11 +114,13 @@ def run_combo(combo, queries, endpoint: str, k: int, send_type: bool, runs_dir: 
     aliases = load_aliases()
 
     def search(q: dict) -> dict:
-        results, latency_ms, error = timed_search(searcher, q["query"], k, q["entity_type"])
+        meta: dict = {}
+        results, latency_ms, error = timed_search(searcher, q["query"], k, q["entity_type"], meta)
         return {"query_id": q["query_id"], "query": q["query"], "entity_type": q["entity_type"],
                 "ranked": [graded_id(r, q["entity_type"], aliases) for r in results],
                 "labels": [r.label for r in results], "partial": [], "k": k,
-                "latency_ms": round(latency_ms, 1), "concurrency": concurrency, "settings": settings, "error": error}
+                "latency_ms": round(latency_ms, 1), "concurrency": concurrency, "settings": settings, "error": error,
+                "stage_ms": meta.get("timings_ms") or {}, "rerank": meta.get("rerank")}
 
     hits = {}
     for q, _ in queries:
@@ -122,7 +142,7 @@ def run_combo(combo, queries, endpoint: str, k: int, send_type: bool, runs_dir: 
     keep.update({cache_key(line): line for line in lines})
     with open(path, "w") as f:
         f.writelines(json.dumps(line) + "\n" for line in keep.values())
-    print(f"  {combo_name(combo)}: {len(todo)} queried, {len(hits)} from cache", flush=True)
+    print(f"  {variant_name(combo, rerank)}: {len(todo)} queried, {len(hits)} from cache", flush=True)
     return lines
 
 
@@ -154,6 +174,7 @@ def summarise(queries, run_lines: list[dict], ks: list[int], judgments) -> dict:
         row = score_query(q, line["ranked"], set(), ks, judgments)
         row["latency_ms"], row["error"], row["empty"] = line["latency_ms"], line["error"], not line["ranked"]
         row["concurrency"] = line.get("concurrency", 1)  # older run files were always sequential
+        row["rerank"] = line.get("rerank")
         groups[group_of(q, set_name)].append(row)
         if q.get("source") == "synthetic" and q["category"] != "no_answer":
             groups["synthetic (all answerable)"].append(row)
@@ -167,6 +188,7 @@ def summarise(queries, run_lines: list[dict], ks: list[int], judgments) -> dict:
              "over_1s": sum(v > 1000 for v in latencies),
              "concurrency": sorted({r["concurrency"] for r in rows}),
              "empty": mean_or_none(r["empty"] for r in rows)}
+        s.update(rerank_stats(rows))
         no_answer = [r for r in rows if r["category"] == "no_answer"]
         if no_answer:
             s["correctly_empty"] = mean_or_none(r["correctly_empty"] for r in no_answer)
@@ -177,6 +199,18 @@ def summarise(queries, run_lines: list[dict], ks: list[int], judgments) -> dict:
                     s[metric] = value
         out[name] = s
     return out
+
+
+def rerank_stats(rows: list[dict]) -> dict:
+    """Rerank stage time (calls the service actually made, not its cache hits), fallbacks and cost."""
+    reranked = [r["rerank"] for r in rows if r.get("rerank") and r["rerank"].get("model")]
+    if not reranked:
+        return {}
+    live = [x["ms"] for x in reranked if x.get("ms") is not None and not x.get("cached_docs") and not x.get("fallback")]
+    return {"rerank_p50_ms": percentile(live, 50), "rerank_p95_ms": percentile(live, 95), "rerank_timed": len(live),
+            "rerank_fallback": mean_or_none(bool(x.get("fallback")) for x in reranked),
+            "rerank_docs": mean_or_none(x.get("docs") for x in reranked),
+            "cost_per_query_usd": mean_or_none(x.get("cost_usd") for x in reranked if x.get("cost_usd") is not None)}
 
 
 REFERENCE = "vector+lexical+graph"
@@ -262,7 +296,10 @@ def markdown(summary: dict, ks: list[int]) -> str:
             cols.append("correctly empty")
         if any(f"judged@{ks[0]}" in r for r in rows.values() if r):
             cols.append(f"judged@{ks[0]}")
-        lines += ["| backends | " + " | ".join(cols) + " |", "|---" * (len(cols) + 1) + "|"]
+        reranks = any("rerank_p50_ms" in r for r in rows.values() if r)
+        if reranks:
+            cols += ["rerank p50 ms", "rerank p95 ms", "fallback", "$/query"]
+        lines += ["| variant | " + " | ".join(cols) + " |", "|---" * (len(cols) + 1) + "|"]
         for combo, r in rows.items():
             if not r:
                 continue
@@ -272,6 +309,10 @@ def markdown(summary: dict, ks: list[int]) -> str:
                 cells.append(fmt(r.get("correctly_empty"), pct=True))
             if f"judged@{ks[0]}" in cols:
                 cells.append(fmt(r.get(f"judged@{ks[0]}"), pct=True))
+            if reranks:
+                cost = r.get("cost_per_query_usd")
+                cells += [fmt(r.get("rerank_p50_ms")), fmt(r.get("rerank_p95_ms")),
+                          fmt(r.get("rerank_fallback"), pct=True), "–" if cost is None else f"{cost:.5f}"]
             lines.append(f"| {combo} | " + " | ".join(cells) + " |")
         lines.append("")
     return "\n".join(lines)
@@ -299,6 +340,8 @@ def main():
                         help="parallel requests for queries not in the cache. Use >1 for quality runs only: "
                              "latency is comparable only between runs at the same concurrency (default 1)")
     parser.add_argument("--queries", nargs="+", help="only these query texts (plus any --templates)")
+    parser.add_argument("--rerank", nargs="+", help="rerank models to compare per combination; 'none' turns the "
+                        "verifier off (default: don't send a rerank parameter)")
     args = parser.parse_args()
 
     queries = [(q, Path(path).stem) for path in args.sets for q in assign_splits(load_jsonl(path))]
@@ -314,12 +357,13 @@ def main():
     runs_dir.mkdir(exist_ok=True)
     max_k = max(args.k)
 
+    variants = [(combo, rerank) for combo in combos for rerank in (args.rerank or [None])]
     summary, per_combo = {}, {}
     started = time.perf_counter()
-    for combo in combos:
-        name = combo_name(combo)
+    for combo, rerank in variants:
+        name = variant_name(combo, rerank)
         if args.rescore:
-            saved = {cache_key(line): line for line in load_jsonl(runs_dir / f"{args.tag}-{name}.jsonl")}
+            saved = {cache_key(line): line for line in load_jsonl(run_path(runs_dir, args.tag, name))}
             run_lines = [{**saved[cache_key(q)], "query_id": q["query_id"]} for q, _ in queries if cache_key(q) in saved]
             if len(run_lines) < len(queries):
                 print(f"  {name}: {len(queries) - len(run_lines)} queries have no saved result and are left out",
@@ -327,7 +371,7 @@ def main():
         else:
             print(f"running {name} over {len(queries)} queries...", flush=True)
             run_lines = run_combo(combo, queries, args.endpoint, max_k, args.send_type, runs_dir, args.fresh,
-                                  args.tag, params, args.concurrency)
+                                  args.tag, params, args.concurrency, rerank)
         summary[name] = summarise(queries, run_lines, args.k, judgments)
         per_combo[name] = score_rows(queries, run_lines, args.k, judgments)
         overall = summary[name]["all queries"]

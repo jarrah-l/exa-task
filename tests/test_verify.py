@@ -7,14 +7,14 @@ import pytest
 from peoplesearch.core.catalog import Backend, FieldCatalog, FieldKind, FieldSpec
 from peoplesearch.core.domain import Domain, EntitySpec
 from peoplesearch.core.executor import Executor
-from peoplesearch.core.interfaces import GraphHit
+from peoplesearch.core.interfaces import GraphHit, Scored
 from peoplesearch.core.pipeline import SearchPipeline
 from peoplesearch.core.plan import Constraint, Op, QueryPlan
 from peoplesearch.core.ranking import Fused
 from peoplesearch.core.routing import ExecutionPlan
-from peoplesearch.core.verify import Verifier, needs_verification
+from peoplesearch.core.verify import RerankOverrides, Verifier, needs_verification
 from peoplesearch.domain.people.graph import company_card, person_card
-from peoplesearch.infra.reranker import parse_scores
+from peoplesearch.infra.reranker import CachedScorer, parse_scores
 
 
 class FakeScorer:
@@ -201,15 +201,17 @@ def test_api_passes_verify_param():
     seen = []
 
     class FakePipeline:
-        async def search(self, q, k, target=None, backends=None, debug=False, verify=None, hints=None):
-            seen.append(verify)
+        async def search(self, q, k, target=None, backends=None, debug=False, verify=None, hints=None,
+                         rerank=None, deadline_ms=None):
+            seen.append(verify if rerank is None else (verify, rerank, deadline_ms))
             return {"query": q, "route": "", "plan": QueryPlan(query=q, target="person").model_dump(), "results": []}
 
     api.state.update(pipeline=FakePipeline(), settings=type("S", (), {"default_k": 5})())
     client = TestClient(api.app)  # no lifespan context: state is prepared above
-    for query in ("", "&verify=true", "&verify=false"):
+    for query in ("", "&verify=true", "&verify=false", "&rerank=none&rerank_depth=5",
+                  "&rerank=m&rerank_depth=10&rerank_chars=300&deadline_ms=5000"):
         assert client.get("/search?q=x" + query).status_code == 200
-    assert seen == [None, True, False]
+    assert seen == [None, True, False, False, (None, RerankOverrides("m", 10, None, 300), 5000)]
 
 
 # ---------------------------------------------------------------- cards and reranker
@@ -236,3 +238,80 @@ def test_parse_scores_accepts_both_response_shapes():
     assert parse_scores({"data": [{"index": 0, "score": 0.5}]}, 1) == [0.5]
     with pytest.raises(ValueError):
         parse_scores({"results": []}, 1)
+
+
+# ---------------------------------------------------------------- cost, cache, overrides
+
+
+class CostScorer:
+    def __init__(self, scores=None, cost=None):
+        self.scores, self.cost, self.calls = scores or {}, cost, []
+
+    async def score(self, query, documents):
+        self.calls.append((query, documents))
+        return Scored([self.scores.get(d, 0.0) for d in documents], self.cost)
+
+
+class MemoryCache:
+    def __init__(self):
+        self.data = {}
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def put(self, key, value):
+        self.data[key] = value
+
+
+def test_verified_reports_docs_cost_and_fallback_reason():
+    out = rerank(Verifier(CostScorer({"card b": 1.0}, cost=0.0001), weight=1.0), fused("a", "b"))
+    assert [c.id for c in out.fused] == ["b", "a"] and out.docs == 2 and out.cost_usd == 0.0001 and out.fallback is None
+    late = rerank(Verifier(FakeScorer(delay=0.5)), fused("a", "b"), 300)
+    assert late.fallback == "timeout" and [c.id for c in late.fused] == ["a", "b"]
+
+
+def test_max_chars_cuts_cards():
+    scorer = CostScorer()
+    rerank(Verifier(scorer, max_chars=4), fused("a"))
+    assert scorer.calls == [("q", ["card"])]
+
+
+def test_cached_scorer_only_sends_unseen_documents():
+    inner = CostScorer({"x": 0.5, "y": 0.25, "z": 1.0}, cost=0.002)
+    scorer = CachedScorer(inner, "m", MemoryCache())
+    first = asyncio.run(scorer.score("q", ["x", "y"]))
+    second = asyncio.run(scorer.score("q", ["y", "z"]))
+    assert first.scores == [0.5, 0.25] and first.cached == 0 and first.cost_usd == 0.002
+    assert second.scores == [0.25, 1.0] and second.cached == 1
+    assert inner.calls == [("q", ["x", "y"]), ("q", ["z"])]
+    third = asyncio.run(scorer.score("q", ["x", "z"]))
+    assert third.cached == 2 and third.cost_usd == 0.0 and len(inner.calls) == 2
+
+
+def test_card_renderer_adds_profile_text_only():
+    from peoplesearch.core.interfaces import TextHit
+    from peoplesearch.domain.people.cards import CardRenderer
+
+    class Graph:
+        def cards(self, target, ids):
+            return {i: f"facts {i}" for i in ids}
+
+    class Text:
+        def fetch(self, collection, ids):
+            return [TextHit("p1", "p1:job", "a job", 0.0, {"kind": "position"}),
+                    TextHit("p1", "p1:profile", "builds ML systems", 0.0, {"kind": "profile"})]
+
+    assert CardRenderer(Graph(), Text())("person", ["p1", "p2"]) == {
+        "p1": "facts p1\nAbout: builds ML systems", "p2": "facts p2"}
+
+
+def test_overrides_pick_model_depth_and_chars_per_request():
+    base_scorer, other = CostScorer(), CostScorer()
+    pipeline = SearchPipeline.__new__(SearchPipeline)
+    pipeline.verifier = Verifier(base_scorer, depth=30, weight=0.5, model="base")
+    pipeline.scorer_for = {"other": other}.get
+    assert pipeline._verifier_for(None) is pipeline.verifier
+    v = pipeline._verifier_for(RerankOverrides("other", 10, 1.0, 300))
+    assert (v.scorer, v.model, v.depth, v.weight, v.max_chars) == (other, "other", 10, 1.0, 300)
+    same = pipeline._verifier_for(RerankOverrides(depth=20))
+    assert (same.scorer, same.model, same.depth, same.weight) == (base_scorer, "base", 20, 0.5)
