@@ -355,12 +355,12 @@ class Labeller:
                 return {"relevant_ids": [], "answerable": True, "criteria": criteria, "pool_size": len(ids),
                         "screened_in": round(estimate), "too_broad": True}
         if len(ids) > self.direct_max:
-            kept = set()
-            for model in self.screen_models:
-                verdicts = self.screen(q, criteria, ids, model=model)
-                if len(verdicts) < len(ids):
-                    return None
-                kept |= {i for i in ids if verdicts[i] != "no"}
+            # The screeners run at the same time; each has its own cache.
+            with ThreadPoolExecutor(len(self.screen_models)) as pool:
+                all_verdicts = list(pool.map(lambda m: self.screen(q, criteria, ids, model=m), self.screen_models))
+            if any(len(v) < len(ids) for v in all_verdicts):
+                return None
+            kept = {i for v in all_verdicts for i in ids if v[i] != "no"}
             candidates = [i for i in ids if i in kept]
             if q["source"] == "synthetic" and len(candidates) > self.max_judge:
                 # So many survive screening that the answer set would almost surely pass MAX_TRUTH and the
@@ -419,6 +419,7 @@ def main():
     parser.add_argument("--screen-batch", type=int, default=SCREEN_BATCH, help="records per screening call")
     parser.add_argument("--screen-card", choices=["full", "short"], default="full",
                         help="full = the same record the judge sees; short = a ~180-token summary (cheaper, lower recall)")
+    parser.add_argument("--parallel-queries", type=int, default=4)
     parser.add_argument("--max-usd", type=float, help="stop once this much has been spent")
     parser.add_argument("--limit", type=int, help="label at most this many queries per set (for trying it out)")
     parser.add_argument("--dry-run", action="store_true")
@@ -444,24 +445,37 @@ def main():
                   f"{screened:,} pairs to screen ({-(-screened // args.screen_batch):,} calls, before triage)")
             continue
         results, skipped, valid = {}, set(), {}
-        try:
-            for n, q in enumerate(todo, 1):
-                # Synthetic templates are overgenerated so some can fail the answer-size bounds; once a
-                # template has its target number of usable queries, the rest aren't worth paying for.
-                target = q.get("target_count")
+        lock = threading.Lock()
+        done = [0]
+
+        def one(q):
+            # Synthetic templates are overgenerated so some can fail the answer-size bounds; once a
+            # template has its target number of usable queries, the rest aren't worth paying for.
+            target = q.get("target_count")
+            with lock:
                 if q["source"] == "synthetic" and target and valid.get(q["template"], 0) >= target:
                     skipped.add(q["query_id"])
-                    continue
-                r = labeller.label(q)
+                    return
+            r = labeller.label(q)
+            with lock:
+                done[0] += 1
                 if r is not None:
                     results[q["query_id"]] = r
                     if MIN_TRUTH <= len(r["relevant_ids"]) <= MAX_TRUTH:
                         valid[q.get("template")] = valid.get(q.get("template"), 0) + 1
                 status = "incomplete, rerun to finish" if r is None else \
-                    f"too broad ({r['screened_in']} screened in), dropped" if r.get("too_broad") else \
+                    f"too broad (~{r['screened_in']} screened in), dropped" if r.get("too_broad") else \
                     f"pool {r['pool_size']}, screened in {r['screened_in']}, relevant {len(r['relevant_ids'])}" \
                     if r["answerable"] else "unanswerable in this corpus"
-                print(f"  [{n}/{len(todo)}] {q['query_id']} {q['query'][:60]!r}: {status}  (spent ${llm.total_cost:.2f})")
+                print(f"  [{done[0]}/{len(todo)}] {q['query_id']} {q['query'][:60]!r}: {status}  (spent ${llm.total_cost:.2f})",
+                      flush=True)
+
+        try:
+            # A few queries at a time: within one query the calls already run --workers wide, but each
+            # query has sequential steps (screen, then judge), so one at a time leaves the pipe idle.
+            with ThreadPoolExecutor(args.parallel_queries) as pool:
+                for f in [pool.submit(one, q) for q in todo]:
+                    f.result()
         except BudgetExceeded as e:
             print(f"  stopped: {e}")
         if len(results) + len(skipped) == len(todo) and args.limit is None:
