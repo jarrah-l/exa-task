@@ -226,7 +226,8 @@ class Generator:
     def past_then_current(self, n: int):
         pairs = Counter((a, b) for p in self.people for a in p.past_companies for b in p.current_companies
                         if a not in NOT_COMPANIES and b not in NOT_COMPANIES)
-        candidates = sorted(pair for pair, c in pairs.items() if c >= 2)
+        # "Docusign" then "DocuSign" is one company spelled two ways, not a move.
+        candidates = sorted(pair for pair, c in pairs.items() if c >= 2 and pair[0].lower() != pair[1].lower())
         self.rng.shuffle(candidates)
         for past, now in candidates[:n * 2]:
             if self.count("past_then_current") >= n:
