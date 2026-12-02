@@ -31,6 +31,7 @@ Usage (from evals/):
 
 import argparse
 import json
+import random
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -124,6 +125,7 @@ Record:
 Reply with JSON: {{"criteria": [{{"criterion": "...", "verdict": "met|not_met|unknown", "evidence": "at most 8 words from the record"}}]}}"""
 
 SCREEN_BATCH = 10
+PRECHECK_SAMPLE = 400
 
 
 def load_jsonl(path) -> list[dict]:
@@ -341,6 +343,17 @@ class Labeller:
         if not answerable:
             return {"relevant_ids": [], "answerable": False, "criteria": criteria, "pool_size": 0, "screened_in": 0}
         ids = self.pool(q)
+        if q["source"] == "synthetic" and len(ids) > 4 * PRECHECK_SAMPLE:
+            # Cheap breadth check before screening a whole pool: screen a fixed random sample with one
+            # screener and extrapolate. The union of two screeners keeps ~1.3x what one keeps.
+            sample = random.Random(q["query_id"]).sample(ids, PRECHECK_SAMPLE)
+            verdicts = self.screen(q, criteria, sample, model=self.screen_models[0])
+            if len(verdicts) < len(sample):
+                return None
+            estimate = sum(v != "no" for v in verdicts.values()) / len(sample) * len(ids) * 1.3
+            if estimate > self.max_judge:
+                return {"relevant_ids": [], "answerable": True, "criteria": criteria, "pool_size": len(ids),
+                        "screened_in": round(estimate), "too_broad": True}
         if len(ids) > self.direct_max:
             kept = set()
             for model in self.screen_models:
