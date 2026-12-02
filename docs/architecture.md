@@ -1,7 +1,6 @@
 # Architecture
 
-This document describes the system as it stands on `main` at the end of 2026-12-01 (after PR 26 and
-PR 25). It covers the components, how a query moves through them, how the indexes are built, and the
+This document describes the system as it stands on `main`. It covers the components, how a query moves through them, how the indexes are built, and the
 latency budget. The reasons behind the main choices are in [design-decisions.md](design-decisions.md).
 
 ## What the service does
@@ -34,7 +33,7 @@ flowchart TB
 
     subgraph models [models via OpenRouter]
         direction LR
-        llm{{gpt-oss-120b<br/>Cerebras}} ~~~ emb{{text-embedding-3-small}} ~~~ rr{{rerank-3-lite<br/>rerank-2.5 pending}}
+        llm{{gpt-oss-120b<br/>Cerebras}} ~~~ emb{{text-embedding-3-small}} ~~~ rr{{rerank-3-lite}}
     end
 
     subgraph stores [stores]
@@ -56,7 +55,7 @@ flowchart TB
 | LanceDB | Two hybrid (vector plus BM25) collections. `person_chunks` has about 54k rows: one per position plus a profile summary per person. `company_docs` has one document per company. The vector index is IVF_HNSW_SQ. |
 | LLM parser | `openai/gpt-oss-120b` on OpenRouter, pinned to Cerebras first and Groq second. Turns the query into a typed `QueryPlan`. Typical latency is 375 to 400 ms. |
 | Embedder | `openai/text-embedding-3-small` through OpenRouter, for documents at ingest and queries at search time. |
-| Verifier | `mongodb/rerank-3-lite` through OpenRouter's `/rerank` endpoint; PR 28 (pending) switches the default to `mongodb/rerank-2.5`. Scores the top 30 candidates' evidence cards against the raw query. Model, depth, weight and card length can be overridden per request. |
+| Verifier | `mongodb/rerank-3-lite` through OpenRouter's `/rerank` endpoint. Scores the top 30 candidates' evidence cards against the raw query. Model, depth, weight and card length can be overridden per request. |
 | Disk caches | Query embeddings and LLM parses persist across restarts, so repeated eval runs are cheap. Late parses that miss the deadline are still cached. |
 
 Everything runs in Docker through `run.sh`, which needs nothing else installed. The API container is
@@ -114,7 +113,7 @@ worked examples come from `domain/people/prompt.toml`. There are no hand-written
 per-query rules in code.
 
 While the LLM parses, the raw query is embedded. Vector search uses that embedding directly
-(`PS_VECTOR_FROM_QUERY`, on by default), so the embedding round trip is off the critical path.
+so the embedding round trip is off the critical path.
 
 ### 2. The query plan
 
@@ -180,8 +179,8 @@ stands and a note says so. Queries whose plan is fully structured (for example "
 Google") and count-ordered queries skip it. Scores are cached per (model, query, document), so a
 deeper rerank only pays for unseen documents.
 
-Pending in PR 28: the verifier always gets at least 400 ms (`PS_VERIFY_MIN_MS`), even if the request
-then runs past 1 s, and the default model becomes `mongodb/rerank-2.5`.
+If the LLM misses its deadline, the fallback plan is plain whole-query text search plus any corpus
+company or school names it spots. The old rule-based parser has been removed.
 
 ### 7. Respond
 
@@ -233,11 +232,9 @@ Notes on the ingest:
 
 ## Latency budget
 
-These are the numbers from before the evening's changes. They do not yet include PR 28's
-guaranteed 400 ms for the verifier, which will raise the tail above 1 s on slow parses.
-
-Measured cold (no cache) on Jarrah's Mac over 122 queries (eval round 8), with the current
-defaults:
+Measured cold (no cache) on the MacBook, one query at a time. Stage times are typical values; the
+end-to-end row is from the eval report (`evals/report/report.html`). The multi-hop graph step has
+p90 about 25 ms.
 
 | Stage | Typical time | Notes |
 |---|---|---|
@@ -246,7 +243,7 @@ defaults:
 | Tag resolution | 0 to 400 ms | One embedding call per uncached tag phrase. |
 | Graph + text + fuse | 50 to 150 ms | |
 | Verify (depth 30) | about 300 ms | Skipped if the budget is spent. |
-| **End to end** | **p50 783, p90 971, p95 984 ms** | Verify ran on 112 of 122. |
+| **End to end** | **p50 832, p90 984, p95 990 ms** | 85 hardest held-out queries; 2 over 1 s. |
 
 Warm (cached) queries take 20 to 85 ms without the verifier.
 

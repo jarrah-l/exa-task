@@ -18,8 +18,8 @@ All of those live in `domain/people/`, and where possible as configuration rathe
 facts that a model cannot know (a recent rename, a local nickname) are allowed as data in
 `synonyms.json`. Learning from the corpus is preferred to writing anything by hand.
 
-Jarrah set this as a principle at 16:09 on 2026-12-01, after the "experienced devs from ai companies"
-fix (PR 18) showed how quickly hand-written patches accumulate. PR 25 completed the move.
+Jarrah set this as a principle on 2026-12-01, after the "experienced devs from ai companies"
+fix showed how quickly hand-written patches accumulate.
 
 ## What lives where
 
@@ -99,8 +99,7 @@ meant to remove that.
 
 ## Where the boundary is still imperfect
 
-- `graph.py` maps each field to a Cypher fragment by hand. **In progress (no PR yet):** Jarrah asked
-  why this code exists at all, and a refactor is moving it out. Node and edge types, how each field
+- `graph.py` maps each field to a Cypher fragment by hand. **In review:** a refactor moves it out. Node and edge types, how each field
   maps onto the graph, current and past job semantics, record-to-property mapping and card layouts
   go into config (`schema.toml` and a new `ingest.toml`), read by one generic Cypher compiler in core.
   `staff_past_employer`, `staff_school` and `founder_school` become config shorthands for nested

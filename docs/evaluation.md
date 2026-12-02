@@ -3,6 +3,39 @@
 How we measured the system, how the eval sets changed during the day, and which decisions the
 numbers drove. The harness itself is documented in [evals/README.md](../evals/README.md).
 
+## Current results
+
+From the scorecard (`evals/report/report.html`), held-out queries only.
+
+| Set | n | P@10 | R@10 | P@min(10, n) | Notes |
+|---|---|---|---|---|---|
+| Single-hop, BM25 baseline | 129 | 0.276 | 0.343 | 0.376 | Keyword search over profile text |
+| Single-hop, reranker off | 129 | 0.488 | 0.531 | 0.664 | |
+| Single-hop, shipping default | 129 | 0.529 | 0.555 | 0.727 | Capped R@10 0.773 |
+| Multi-hop | 84 | | | | Capped R@10 0.70; BM25 about 0.02 |
+
+Uncached latency on the MacBook over the 85 hardest held-out queries (role and industry), reranker
+on: p50 832 ms, p90 984 ms, p95 990 ms, 2 over 1 s. A larger reranker (rerank-2.5) with a
+guaranteed 400 ms did not improve quality and put 23 to 28 queries over 1 s.
+
+Top loss patterns: company names resolving to the wrong company (for example "Segment" also
+matching its parent Twilio), which on multi-hop queries spoils every later hop; role words that
+rank but do not filter, so a right answer can sit at rank 3 to 10; and vague size words, read
+differently by the parser and the labeller, the weakest slice at P@10 0.21.
+
+## Glossary
+
+- **Held-out:** nothing is trained. Held-out means the queries never looked at while tuning
+  prompts, config and thresholds, about 70% of each set. The other 30% (train) is used only to
+  diagnose failures, and its scores are never reported.
+- **P@K:** of the top K results, the share that are correct, dividing by K even if fewer come back.
+- **R@K:** of all correct answers, the share found in the top K.
+- **P@min(K, n):** precision over the top min(K, n), where n is the number of correct answers.
+- **Capped R@K:** correct results in the top K divided by min(K, n).
+- **Multi-hop:** queries that chain 2 to 3 relationships, such as people at startups founded by
+  ex-Chime people.
+- **Uncached p90:** the latency 90% of queries beat with every cache empty.
+
 ## Principles
 
 These were settled over the day, mostly after something went wrong:
@@ -10,10 +43,10 @@ These were settled over the day, mostly after something went wrong:
 1. **Grade against the corpus, not the world.** A result is relevant if its record meets every hard
    constraint in the query. Missing information counts as not met.
 2. **Truth must be at least as smart as the engine.** Title regexes and exact vendor industry labels
-   are not acceptable truth for semantic queries. Jarrah, at 13:15: the logic used to build the eval
+   are not acceptable truth for semantic queries. Jarrah,: the logic used to build the eval
    set "should not be dumber than the logic in the actual search engine". Exact, code-computed truth
    is used only where the field really is structured (employer, past employer, school).
-3. **Diagnose on train, report held-out.** Since 15:22 every set has a frozen 30/70 train/held-out
+3. **Diagnose on train, report held-out.** Every set has a frozen 30/70 train/held-out
    split. Failure analysis and tuning look only at train; decisions are made on held-out totals.
 4. **Latency is measured cold.** Caches are cleared, on Jarrah's Mac, which is where the service
    runs. Warm numbers are reported only as warm.
@@ -27,7 +60,7 @@ These were settled over the day, mostly after something went wrong:
 | P@K | relevant in top K / K | Standard, but capped when a query has fewer than K answers. |
 | R@K | relevant in top K / all relevant | Exact on synthetic sets; relative to the union of found answers on sample sets. |
 | capped R@K | relevant in top K / min(K, all relevant) | 1.0 means as good as possible at this K. |
-| P@min(K, n) | relevant in top min(K, n) / min(K, n), n = number of true answers | Added at 14:51. The main precision number since then. |
+| P@min(K, n) | relevant in top min(K, n) / min(K, n), n = number of true answers | Added. The main precision number since then. |
 | correct-empty | share of no-answer queries returning nothing | For off-geography queries. |
 | empty rate | share of answerable queries returning nothing | Found to be 32 to 44% on samples with the graph on; tracks over-strict parses. |
 | latency | p50, p90, p95, share over 1 s | p90 under 1 s is the target. |
@@ -41,13 +74,13 @@ scored 0.75 on synthetic and 0.49 on roles, which changed the reading of the abl
 | Set | Queries | Truth | Origin |
 |---|---|---|---|
 | `synthetic.jsonl` | 281 (v1); v2 labelled: 238 | Exact for structured templates; LLM-judged for semantic ones in v2 | Generated from corpus records by template. v2 is on the `llm-labels` branch, not yet on `main` |
-| `multihop/multihop.jsonl` | 120 | Exact, computed by code from structured fields | 6 templates, 2 to 3 hops (PR 31) |
+| `multihop/multihop.jsonl` | 120 | Exact, computed by code from structured fields | 6 templates, 2 to 3 hops |
 | `role_semantic.jsonl` | 45 | Heuristic, later LLM | Fuzzy role queries ("sales leaders", "experienced devs") |
 | `sample_people.jsonl` | 178 | LLM-labelled (pending) | 190 supplied queries, made answerable |
 | `sample_companies.jsonl` | 226 | LLM-labelled (pending) | 247 supplied queries, made answerable |
 | `sample_dropped.jsonl` | 148 | none | Supplied queries the corpus cannot answer |
 
-### Synthetic v1 (11:16)
+### Synthetic v1
 
 The first set was 281 queries generated from the corpus with a category per query: `graph` (employer
 or school relationships only), `text` (titles, industry, keywords), `hybrid` (both), and `no_answer`
@@ -58,14 +91,14 @@ A BM25 baseline over raw records scored P@10 0.25 and R@10 0.33. The first servi
 parser, offline embedder) scored P@10 0.34 and R@10 0.36, with 30 of 30 no-answer queries correctly
 empty. Hybrid queries were weakest at 0.15.
 
-### Role set (about 12:30)
+### Role set
 
 45 queries aimed at the role-matching change ("sales leaders at salesforce"). Semantic role
 matching took R@10 from 0.26 to 0.41 on it. When truth moved to LLM labels, the same change measured
 P@10 0.338 to 0.357, inside the ±0.05 noise of a set that size. The heuristic truth had been
 rewarding the engine for agreeing with the regex.
 
-### LLM-labelled truth (from 13:15)
+### LLM-labelled truth
 
 `label.py` labels a query in four steps:
 
@@ -82,12 +115,12 @@ screener:
 
 | Pilot | Finding | Cost |
 |---|---|---|
-| 1 (about 13:50) | Best screener, `gpt-oss-120b`, kept only 65% of true answers. Gemini blocked by zero-data-retention routing. | $1.67 |
-| 2 (14:36) | DeepSeek V4.1 Flash kept 98.9% but projected about $900 with reasoning on. Models used by the engine were excluded as screeners. | |
-| 3 (about 15:25) | Union of DeepSeek (reasoning off) and `gpt-5-nano` kept 95.6% and passed 8% to the judge. | |
+| 1 | Best screener, `gpt-oss-120b`, kept only 65% of true answers. Gemini blocked by zero-data-retention routing. | $1.67 |
+| 2 | DeepSeek V4.1 Flash kept 98.9% but projected about $900 with reasoning on. Models used by the engine were excluded as screeners. | |
+| 3 | Union of DeepSeek (reasoning off) and `gpt-5-nano` kept 95.6% and passed 8% to the judge. | |
 
-Projected costs at 15:25 were $125 for synthetic only and about $580 for all sets. Jarrah capped the
-synthetic run at $50 (15:48). One OpenRouter provider route for DeepSeek was charging about 10 times
+Projected costs were $125 for synthetic only and about $580 for all sets. Jarrah capped the
+synthetic run at $50. One OpenRouter provider route for DeepSeek was charging about 10 times
 list price; routing to the cheapest provider fixed it. With that and a breadth pre-check, the run
 went at about 16 queries a minute and was projected at $33 to $35.
 
@@ -97,7 +130,7 @@ product marketers at Benchling and OpenAI. "Management consulting" included staf
 ablation were bad labels, not bad search. The v2 judge prompt judges the substance of a role and the
 employer's sector from what the employer does, not from title keywords.
 
-### Synthetic v2 (15:03)
+### Synthetic v2
 
 337 queries across 20 templates, split 30/70 within each template. 120 have exact truth (current
 company, past company, school, past-then-current, coworkers, companies employing alumni, off-geo).
@@ -118,7 +151,7 @@ The judge was `gpt-5-mini` over pools screened by DeepSeek V4.1 Flash and `gpt-5
 branch has a train-only diagnostic query ("experienced devs in ai companies": 199 relevant of 657
 screened in). Headline numbers in these docs have not yet been re-scored against v2.
 
-### Multi-hop set (PR 31)
+### Multi-hop set
 
 None of the earlier sets had true multi-hop queries, where a constraint applies to a record reached
 through another relation. `evals/multihop/` has 120 queries from 6 templates with 2 or 3 hops, for
@@ -126,7 +159,7 @@ example "companies whose C-suite includes a Stanford alum". Truth is computed ex
 structured fields, with the usual frozen 30/70 split (84 held-out). Results are in decision 12 of
 [design-decisions.md](design-decisions.md).
 
-### Answerable sample sets (PR 22, 15:04)
+### Answerable sample sets
 
 The 437 supplied sample queries had no labels, and most could not be answered from an all-SF corpus.
 `solvability/` keeps, rewrites or drops each one against a capability profile derived from the
@@ -142,32 +175,9 @@ of 80 records per attempt) was projected at $50 to $60. Jarrah stopped it ("it r
 this much") after about $11. The redesign moved structured checks into code and batched a cheap
 model 10 queries per call, and cost $0.78 for the full run. Labelling these sets has not started.
 
-## How the numbers drove decisions
-
-| When | Question | Result | Decision |
-|---|---|---|---|
-| 12:19 | Can company queries use their staff? | Company-via-staff R@10 0 to 0.80/0.90; overall 0.33 to 0.42 | Ship PR 11 |
-| 12:49 | Semantic roles vs title enumeration | Role R@10 0.26 to 0.41 (heuristic truth) | Ship PR 15 |
-| 13:30 | Same, on LLM truth | P@10 0.338 to 0.357, inside noise | Keep for generality; stop trusting heuristic truth |
-| 14:44 | Which backends matter | Graph 0.45, no-graph best 0.27, graph+vector 0.54 = all three | Keep graph; lexical optional |
-| 14:51 | Is P@10 the right metric | Best achievable P@10 is 0.70 | Add P@min(K, n) |
-| 15:08 | Zero-shot parser and verifier | Weak-query P@min: main 0.471, zs 0.417, zs+verify 0.525 | Ship zero-shot only with the verifier |
-| 15:08 | Local-model hints | hints 0.405, hints+verify 0.510 | Off |
-| about 15:20 | Tag threshold | tau 0.7 best on train, held on held-out (0.555 warm) | Default 0.7 |
-| about 15:40 | Soft vs hard tags | Train favoured soft; held-out 0.544 soft vs 0.561 hard | Hard |
-| about 15:55 | Latency arms, cold | Raw-query vector: p90 971 ms, P@min 0.514 | Default on (PR 24) |
-| about 16:05 | Sibling tags | Held-out 0.508 to 0.538, R@20 0.300 to 0.327 | Default on (PR 25) |
-| about 16:10 | Lexical with graph on | Held-out 0.62 with or without | Under review |
-| 16:47 | Rerank model (PR 21) | 12 models, 344 queries: rerank-2.5 at depth 30 gives role R@10 0.45, p95 373 ms | Merged as options |
-| 16:45 | Multi-hop nested plans | Held-out P@min 0.282 to 0.639, then 0.689 single-statement | Merged (PRs 31, 32) |
-| evening | Score every graph candidate (PR 28) | Held-out P@min 0.482 vs 0.493, R@20 0.311 vs 0.320; +90 ms, +0.6 GB | Reverted |
-| evening | rerank-2.5 vs 3-lite, held-out | R@20 0.355 vs 0.320, half the empty results | Default in PR 28 (pending) |
-
-The soft-tags result is the clearest case for the held-out rule: it would have shipped on train.
-
 ## Error analysis
 
-Precision losses on train, grouped at 14:51:
+Precision losses on train, grouped:
 
 1. **Loose industry matching.** Substring or nearest-label matching admitted unrelated companies.
    Fixed by the tag resolver with a threshold, and compound splitting.
@@ -179,11 +189,11 @@ Precision losses on train, grouped at 14:51:
 4. **Keyword-level role meaning.** Text search matching words rather than roles. Partly addressed
    by the verifier.
 
-Recall losses on train, found at about 16:15, are the current focus. Held-out R@10 is about 0.24:
+Recall losses on train, found, are the current focus. Held-out R@10 is about 0.24:
 
 - Text search inside a graph candidate set is limited to 240 hits, against 770 to 1,935 graph
   candidates for broad queries, so many true candidates never get a text score. Scoring nearly all
-  of them was tried in PR 28 and reverted: held-out P@min 0.482 vs 0.493 and R@20 0.311 vs 0.320,
+  of them was tried and reverted: held-out P@min 0.482 vs 0.493 and R@20 0.311 vs 0.320,
   within noise, for about 90 ms more text time and 0.6 GB more peak memory. The cap was not the
   bottleneck it looked like on train.
 - A hard "senior" filter excludes people whose title says "Staff" or "Principal" but whose recorded
@@ -198,9 +208,9 @@ dropped precision on some sectors to 0.17, so only T0 to T3 filter and T4 can on
 ## Running evals
 
 - Locally or in the cloud: `python run_eval.py --sets sets/*.jsonl --endpoint http://localhost:8000/search`.
-  Since PR 26 queries run in parallel, and changing only the metric re-scores cached results for
+  Queries run in parallel, and changing only the metric re-scores cached results for
   free. A cloud environment with OpenRouter access ran 526 queries in 85 s.
 - Backend ablation: `./scripts/ablation.sh`.
 - Cold latency: `scripts/latency.py`, after clearing the disk caches.
 
-Spend on the shared OpenRouter key was about $47 by 16:18, most of it on labelling.
+Spend on the shared OpenRouter key was about $47, most of it on labelling.

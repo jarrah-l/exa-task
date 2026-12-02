@@ -20,7 +20,7 @@ hired the most from Meta". With a flat index these need the same data denormalis
 document in several shapes, plus application-side joins. In a graph they are a short Cypher pattern.
 Text search is still needed for roles, topics and descriptions.
 
-**Evidence.** The backend ablation on the Mac (PR 9, synthetic set, R@10):
+**Evidence.** The backend ablation on the Mac:
 
 | Backends | R@10 |
 |---|---|
@@ -57,7 +57,7 @@ dropped constraints one by one until something matched.
 
 **Why.** Every person and company in the corpus is in San Francisco, while 119 of 437 sample queries
 name somewhere else. Relaxing "engineers in Berlin" to "engineers" returns plausible-looking wrong
-answers and hides the data problem. Jarrah removed relaxation at 11:29 and asked that the location
+answers and hides the data problem. Jarrah removed relaxation and asked that the location
 mismatch be treated as a data issue ([data-notes.md](data-notes.md)). Geographic broadening and
 suggested queries remain possible as explicit, opt-in features.
 
@@ -68,7 +68,7 @@ fallback that only recognises corpus company and school names runs alongside. Th
 answers within 650 ms.
 
 **History.** The first version used a rule-based parser (keyword lists, title patterns) with the LLM
-racing it. The rule parser and its hand vocabulary were deleted in PR 20 as part of the zero-shot
+racing it. The rule parser and its hand vocabulary were deleted as part of the zero-shot
 work (decision 6).
 
 **Model choice.** In the round-8 latency run, `gpt-oss-20b` cut p50 to 492 ms but held-out P@min
@@ -86,8 +86,8 @@ position chunks of the same job the graph matched. Seniority and function refine
 required only when the query names them ("senior", "in sales") and are soft boosts otherwise.
 
 **Alternatives.** The LLM first returned literal title phrases to match, which made "sales leaders
-at salesforce" return 1 result. PR 8 switched to function plus seniority snapped to vocabulary
-values. Jarrah objected to any enumeration of titles (12:10), which led to semantic matching (PR 15).
+at salesforce" return 1 result. A second version switched to function plus seniority snapped to vocabulary
+values. Jarrah objected to any enumeration of titles, which led to semantic matching.
 
 **Evidence.** On the 45-query role set with heuristic truth, R@10 went from 0.26 to 0.41. With
 LLM-judged truth the gain was smaller and inside noise (role P@10 0.338 to 0.357), so this was kept
@@ -103,18 +103,18 @@ generated from the schema and the data (closed-value lists, numeric spreads). Co
 corpus values by embeddings. Domain wording lives in `domain/people/prompt.toml` as data.
 
 **Trigger.** "experienced devs from ai companies" failed because "ai" matched as a substring of
-industry labels, so 8,673 of 26,844 employers counted as AI companies. PR 18 fixed it with a
-word-boundary patch and extra prompt rules. Jarrah rejected it at 14:13: they wanted something "more
-horizontal, more generalised, more SMART, more zero-shot". PR 18 was closed and PR 20 replaced the
+industry labels, so 8,673 of 26,844 employers counted as AI companies. A first fix used a
+word-boundary patch and extra prompt rules. Jarrah rejected it: they wanted something "more
+horizontal, more generalised, more SMART, more zero-shot". That fix was dropped and the zero-shot design replaced the
 approach.
 
-**What PR 20 built.**
+**What the zero-shot design built.**
 - Ingest builds a tag vocabulary from company industries and categories, embeds every value, and
   writes field statistics and `years_experience`.
 - `TagResolver` keeps tag values within cosine 0.7 of the phrase the LLM wrote ("artificial
   intelligence", never "ai").
 - The rule parser and hand vocabulary were deleted; a gazetteer-only fallback replaced them.
-- The verifier (decision 9) was added in the same PR.
+- The verifier (decision 9) was added at the same time.
 
 **Evidence.** On 122 queries the old stack did badly on (P@min): main 0.471, zero-shot alone 0.417, zero-shot plus
 verifier 0.525. The zero-shot parse alone was worse; the gain came with the verifier. After the
@@ -126,7 +126,7 @@ follow-up fixes, held-out P@min was 0.488 without the verifier and 0.555 with it
 each and by admitting "sibling" tags that mostly co-occur with the matched ones
 (`PS_TAG_SIBLING_SHARE=0.5`, learned from co-occurrence across companies).
 
-**Pending (PR 28).** Siblings will be admitted on the 95% Wilson lower bound of their overlap share
+Siblings are admitted on the 95% Wilson lower bound of their overlap share
 instead of the raw share. Tags carried by one or two records passed at 1.0, so "ai companies" pulled
 in about 300 siblings ("microsoft word", "rfp").
 
@@ -145,9 +145,9 @@ in about 300 siblings ("microsoft word", "rfp").
 (fastembed, wordllama, bge-small) were removed from the default path.
 
 **Why.** Early ingest used fastembed on CPU. With `parallel=0` it used 30 GB of RAM and crashed the
-Mac; a capped run was projected at over 50 minutes. Jarrah approved API embeddings at 11:56.
+Mac; a capped run was projected at over 50 minutes. Jarrah approved API embeddings.
 
-**Evidence from the value-linking probe (15:03).** Share of concepts linked to the right corpus value:
+**Evidence from the value-linking probe.** Share of concepts linked to the right corpus value:
 
 | Method | industry | department | level | latency |
 |---|---|---|---|---|
@@ -169,7 +169,7 @@ Jarrah wanted it if latency allowed and evals proved it. The verifier was the la
 in the zero-shot work (decision 6). Depth 30 beat 50 cold (held-out P@10 0.499 vs 0.482) because
 the larger batch timed out more often.
 
-**Model comparison (PR 21, merged).** PR 21 compared 12 OpenRouter rerank models over 344 queries
+**Model comparison.** We compared 12 OpenRouter rerank models over 344 queries
 on the Mac, for about $4.60, and added per-request overrides (`?rerank=<model>|none`, `rerank_depth`,
 `rerank_weight`, `rerank_chars`, `deadline_ms`), a per-document score cache, and cost reporting in the
 response. Findings:
@@ -184,17 +184,16 @@ response. Findings:
 - Richer cards (up to 400 characters of profile summary or company description) are opt-in
   (`PS_VERIFY_RICH_CARDS`, `PS_VERIFY_MAX_CHARS`). The default card is unchanged.
 
-**Pending (PR 28): rerank-2.5 by default, with a guaranteed 400 ms.** On held-out, rerank-2.5 beat
-3-lite on R@20 (0.355 vs 0.320) and halved the empty results, with rerank p95 about 420 ms. Cold, the
-verifier had been skipped on 9 to 17 of 85 held-out queries because parse and retrieval used up the
-1 s budget. `PS_VERIFY_MIN_MS=400` gives the verifier 400 ms even when that takes the request past
-1 s. Jarrah chose a reranker that always runs over a strict 1 s p90 (2026-12-02). Until PR 28
-merges, `main` still runs 3-lite under the strict budget.
+**Final choice: rerank-3-lite stays, with no guaranteed budget.** An early held-out comparison
+favoured rerank-2.5 (R@20 0.355 vs 0.320), and a 400 ms guaranteed verifier budget was tried.
+Re-measured on matched code, rerank-2.5 showed no gain and was slower, so the default stays
+`mongodb/rerank-3-lite` at depth 30. The guaranteed-budget flag was removed in the cleanup; the
+verifier gets whatever the 1 s request budget leaves.
 
 ## 10. Latency: overlap the embedding with the parse
 
 **Decision.** Vector search embeds the raw query, which starts with the request, rather than the
-plan's `text_query`, which can only be embedded after the parse (`PS_VECTOR_FROM_QUERY`, on).
+plan's `text_query`, which can only be embedded after the parse.
 
 **Evidence (round 8, cold, 122 queries):**
 
@@ -220,11 +219,11 @@ soft bonus is exposed for tuning.
 ## 12. Counting and multi-step relations come from the schema
 
 "Which companies hired the most people from Meta" is a counted constraint: rank companies by the
-number of staff with Meta as a past employer. PR 19 first wired this to specific fields, then
-generalised it: any field on a related record (a "scope" in the schema) can be counted. Hiring verbs
+number of staff with Meta as a past employer. This was first wired to specific fields, then
+generalised: any field on a related record (a "scope" in the schema) can be counted. Hiring verbs
 are never read as company names.
 
-**Multi-hop: nested plans (PRs 31 and 32, merged; PR 33 pending).** Queries such as "companies
+**Multi-hop: nested plans.** Queries such as "companies
 whose C-suite includes a Stanford alum" or "people working at companies founded by former Uber
 employees" had no structured form. The parser fell back to one-hop shortcut fields
 (`staff_past_employer`, `founder_school`) or to text search.
@@ -234,18 +233,15 @@ employees" had no structured form. The parser fell back to one-hop shortcut fiel
   path the schema allows works without a dedicated field.
 - Job facts (seniority, function) inside an `employee` nested plan are checked on the linking job.
   "Founded by ex-Googlers" means a Founder job at this company plus a former Google job.
-- PR 31 executed nested plans innermost first, one round trip each. PR 32 compiles structural nested
-  plans into a single Cypher statement, with each nested plan as a `CALL` prelude that collects keys,
+- Structural nested plans compile into a single Cypher statement, with each nested plan as a `CALL` prelude that collects keys,
   so the outer match starts from an index seek. An inline `EXISTS` form was tried first and
   re-evaluated the nested pattern for every outer row (up to 2 s).
-- PR 33 (pending) starts each prelude from the entities it names rather than from every company.
-  Warm graph step for "people who work alongside former LendingClub employees": 402 ms to 3 ms. It
-  also stops dropping text facts inside nested plans ("ex-Google **engineers**"). Its cloud
-  regression run is pending.
+- Each prelude starts from the entities it names rather than from every company. Warm graph
+  step for "people who work alongside former LendingClub employees": 402 ms to 3 ms. Nested plans
+  that carry a text fact ("ex-Google **engineers**") run as their own search.
 
-On the 120-query multi-hop set (84 held-out), held-out P@min(10, n) went from 0.282 on `main` before
-PR 31 to 0.639 with nested plans and linking-job checks, and 0.689 (R@10 0.603, from 0.273) with the
-single-statement form. The data labels founder-CEOs "Founder" rather than "C-Level", so "C-level
+On the 120-query multi-hop set (84 held-out), capped R@10 is 0.70, against 0.28 before nested plans
+and about 0.02 for BM25. Graph-step p90 is about 25 ms. The data labels founder-CEOs "Founder" rather than "C-Level", so "C-level
 executives at companies founded by ex-Google employees" is correctly empty.
 
 ## 13. Duplicate profiles are collapsed at ingest
@@ -256,7 +252,7 @@ duplicates to the canonical id so a returned duplicate is not scored as wrong.
 
 ## 14. Persistent caches for embeddings and parses
 
-Query embeddings and LLM parses are written to disk (PR 16). This makes eval re-runs cheap (a warm
+Query embeddings and LLM parses are written to disk. This makes eval re-runs cheap (a warm
 re-run of the full ablation took 3.6 minutes) and lets late parses help the next request. Latency
 claims are always made on cold runs, with caches cleared.
 

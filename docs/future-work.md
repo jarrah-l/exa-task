@@ -1,76 +1,41 @@
 # Status and future work
 
-This page lists what merged most recently, what is pending (each item says what would close it),
-and next steps that nobody has started, roughly in priority order. Update this file as items land: move finished items into
-[timeline.md](timeline.md) and [design-decisions.md](design-decisions.md) with their numbers.
+This page lists work in progress (each item says what would close it) and next steps that nobody
+has started, roughly in priority order. Update this file as items land: move finished items into
+[design-decisions.md](design-decisions.md) with their numbers.
 
 ## Where things stand
 
-Updated at about 16:55 PT on 2026-12-01.
+Numbers match the scorecard in `evals/report/`, held-out queries only.
 
-- Held-out P@min(10, n) is about 0.51 to 0.54 cold with the verifier, against 0.45 for the
-  pre-zero-shot stack. Held-out R@10 is about 0.24 to 0.26. **Recall is the weakest part of the
-  system.** On the separate multi-hop set, held-out P@min is 0.689 after PRs 31 and 32 (0.282 before).
-- Uncached p90 was 971 ms with the verifier on. PR 28 (pending) trades a strict 1 s p90 for a
-  verifier that always gets 400 ms, at Jarrah's choice.
-- These numbers are scored partly against v1 truth, which the label audit showed has errors. The
-  labelled v2 synthetic set (238 queries) exists but nothing has been re-scored against it yet.
+- Single-hop (129 held-out queries with complete labels): P@10 0.529, R@10 0.555, P@min(10, n)
+  0.727, capped R@10 0.773. BM25 keyword baseline: P@10 0.276, R@10 0.343.
+- Multi-hop (84 held-out): capped R@10 0.70, against about 0.02 for BM25. Graph step p90 about 25 ms.
+- Uncached latency on the MacBook, reranker on: p50 832 ms, p90 984 ms; 2 of 85 queries over 1 s.
+- The main losses: company names resolving to the wrong company, role words that rank but do not
+  filter, and vague size words ("tiny", "small"), the weakest slice at P@10 0.21.
 
-## Merged this evening
+## In progress
 
-- **PR 21, rerank options.** Per-request rerank model, depth, weight and card length; a
-  per-document score cache; cost reporting; the 12-model comparison. Default model unchanged.
-- **PRs 31 and 32, multi-hop.** Nested `where` plans derived from the schema, compiled into one
-  Cypher statement. See decision 12 in [design-decisions.md](design-decisions.md).
-- **PRs 27 and 29, cloud evals.** Quality runs in a cloud session (about 85 s and $0.25 for 526
-  queries). The Mac ran out of memory late in the day (7 of 8 GB swap) with several stacks running,
-  so the Mac is now used only for latency.
+### Domain as data files only (in review)
 
-## Pending
+`domain/people/` becomes `schema.toml`, `ingest.toml`, `names.toml` and `prompt.toml`, read by a
+generic Cypher compiler, ingest mapping and name tables in core. Ingest output is identical to `main`,
+and graph candidate sets match for 82 of 83 held-out multi-hop plans (the one difference is an
+intended fix). See [core-vs-domain.md](core-vs-domain.md).
 
-### PR 28: memory fix, reranker default, tighter siblings (open)
+### Fail fast when the graph is down (in review)
 
-- **Memory.** The API grew 25 to 57 MB per distinct query until it ran out of memory. The cause was
-  glibc arena fragmentation across about 114 worker threads; `MALLOC_ARENA_MAX=2` fixes it (RSS
-  stays between 0.8 and 0.92 GiB over 30 queries, against 1.0 rising to 1.77 GiB and a crash).
-  LanceDB caches are also bounded, as insurance.
-- **Reranker.** Default `mongodb/rerank-2.5` with a guaranteed 400 ms (`PS_VERIFY_MIN_MS`). Held-out
-  R@20 0.355 vs 0.320, half the empty results, rerank p95 about 420 ms.
-- **Siblings.** Admitted on the Wilson lower bound of their overlap share.
-- **Reverted inside the PR.** Text-scoring every graph candidate: no held-out gain, +90 ms, +0.6 GB.
-- **Off by default.** `PS_CONCEPT_TEXT_MODE=vector` (held-out 0.475 vs 0.482).
-- **Before merge.** A cold held-out run against `main` (P@min, R@20, p90, verifier timeout rate) and
-  a 30-query memory curve on the Mac.
-
-### PR 33: multi-hop preludes start from named entities (open)
-
-Warm graph step for multi-hop shapes drops from 380 to 400 ms to under 20 ms, with the same top
-results. Also stops nested plans silently dropping text facts. Waiting on a cloud regression run.
-
-### Graph code into config (in progress, no PR yet)
-
-Moving `domain/people/graph.py` into config read by a generic Cypher compiler, so the domain folder
-holds only data files. See [core-vs-domain.md](core-vs-domain.md). To be checked by identical
-ingest output and before/after held-out and multi-hop evals.
-
-### Synthetic v2 labels into `main`
-
-The labelled set (238 queries: 120 exact, 89 LLM-judged, 29 broad) is on the `llm-labels` branch.
-**Done when** it is merged and the headline numbers are re-scored against it, which is free with
-PR 26's cached re-scoring.
+A search with Neo4j stopped waited 57 s on driver retries. A change in review caps that at about 2 s and falls back
+to text results with a note. It also adds a full-record view to the debug UI.
 
 ### Sample-set labels
 
-The 404 answerable sample queries (PR 22) have no labels. At 15:25 the full-corpus labelling method
+The 404 answerable sample queries have no labels. The full-corpus labelling method
 was projected at about $580 for all sets, most of it for these, which is far over the $50 cap.
 Options: reuse the cheap-model batching and code checks that cut the solvability pass from about
 $58 to $0.78; label a stratified subset; or judge only the engines' top results ("judge on demand",
 already supported by `run_eval`), which gives precision but not recall.
-
-### A full eval report
-
-One report with P@K and R@K against latency, across every labelled set, with loss cases. Waiting on
-v2 labels in `main` and on PR 28.
 
 ### What text vector search should embed, and whether lexical stays
 
@@ -82,7 +47,7 @@ description. If lexical still adds nothing, removing it simplifies the text stor
 
 ### Quality
 
-1. **Recall.** The 240-hit text cap turned out not to be the main loss (see PR 28). Next: remove the hard "senior" filter's dependence on recorded seniority
+1. **Recall.** The 240-hit text cap turned out not to be the main loss (scoring every candidate gave no held-out gain). Next: remove the hard "senior" filter's dependence on recorded seniority
    (most staff and principal engineers are recorded as Senior), improve school-name resolution, and
    measure recall at depth 50 to see how much the verifier can recover if retrieval goes deeper.
 2. **Parse-deadline misses.** About 9% of cold queries missed the 650 ms deadline in round 5, and
@@ -110,7 +75,7 @@ description. If lexical still adds nothing, removing it simplifies the text stor
 
 ### Latency and cost
 
-9. **Headroom under 1 s.** p90 is 971 ms. The largest stages are the parse (375 to 400 ms) and the
+9. **Headroom under 1 s.** p90 is 984 ms. The largest stages are the parse (375 to 400 ms) and the
    verifier (about 300 ms). A local embedder for query-time lookups (bge-small, about 2 ms against
    about 400 ms) is allowed if evals show the quality cost is small; the value-linking probe
    suggests it is small for departments and levels and larger for industries.
