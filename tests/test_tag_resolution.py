@@ -204,7 +204,7 @@ def test_hints_add_values_nearest_the_whole_query_from_the_local_model(tmp_path)
 
 
 def test_stale_local_vectors_are_ignored(tmp_path):
-    vocab = write_vocab(tmp_path)
+    write_vocab(tmp_path)
     np.save(tmp_path / "vocab" / "company_tags.local.npy", np.ones((2, 3), dtype=np.float32))
     assert VocabIndex.for_index_dir(tmp_path, "company_tags").has_local is False
 

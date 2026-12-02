@@ -78,9 +78,6 @@ class LanceTextStore:
         """Bytes LanceDB currently holds in its index and metadata caches."""
         return self.session.size_bytes
 
-    def has_collection(self, name: str) -> bool:
-        return name in self.db.table_names()
-
     # ------------------------------------------------------------------ read
 
     def fetch(self, collection: str, ids: Sequence[str]) -> list[TextHit]:

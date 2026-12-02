@@ -10,7 +10,6 @@ import asyncio
 import logging
 import time
 from contextlib import nullcontext
-from dataclasses import replace
 from functools import partial
 from typing import Callable
 

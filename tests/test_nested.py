@@ -15,7 +15,7 @@ from peoplesearch.domain.people.graph import compile_company_query, compile_pers
 from peoplesearch.domain.people import PROMPT
 from peoplesearch.domain.people.resolver import PeopleResolver
 
-GAZ = Gazetteer(companies={"apple": [("9", 50)]}, schools={"mit": [("mit", 5)]}, places=set(), display={"9": "Apple"})
+GAZ = Gazetteer(companies={"apple": [("9", 50)]}, schools={"mit": [("mit", 5)]}, display={"9": "Apple"})
 
 
 def _domain(graph=None) -> Domain:

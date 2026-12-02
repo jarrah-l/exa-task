@@ -65,7 +65,7 @@ def pipeline(tmp_path_factory) -> SearchPipeline:
          "is_current": True, "company_key": "1"}
         for pid, (name, body) in PEOPLE.items()
     ])
-    gaz = Gazetteer(companies={"google": [("1", 20)]}, schools={}, places={"berlin"}, display={"1": "Google"})
+    gaz = Gazetteer(companies={"google": [("1", 20)]}, schools={}, display={"1": "Google"})
     domain = Domain(name="people", catalog=CATALOG, entities=ENTITIES, default_target=PERSON, graph=StubGraph(),
                     text=text, resolver=PeopleResolver(gaz))
     parser = SpeculativeParser(RawQueryParser(PERSON), NoLLM(), deadline_ms=20)
