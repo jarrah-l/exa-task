@@ -34,7 +34,7 @@ flowchart TB
 
     subgraph models [models via OpenRouter]
         direction LR
-        llm{{gpt-oss-120b<br/>Cerebras}} ~~~ emb{{text-embedding-3-small}} ~~~ rr{{rerank-3-lite}}
+        llm{{gpt-oss-120b<br/>Cerebras}} ~~~ emb{{text-embedding-3-small}} ~~~ rr{{rerank-3-lite<br/>rerank-2.5 pending}}
     end
 
     subgraph stores [stores]
@@ -56,7 +56,7 @@ flowchart TB
 | LanceDB | Two hybrid (vector plus BM25) collections. `person_chunks` has about 54k rows: one per position plus a profile summary per person. `company_docs` has one document per company. The vector index is IVF_HNSW_SQ. |
 | LLM parser | `openai/gpt-oss-120b` on OpenRouter, pinned to Cerebras first and Groq second. Turns the query into a typed `QueryPlan`. Typical latency is 375 to 400 ms. |
 | Embedder | `openai/text-embedding-3-small` through OpenRouter, for documents at ingest and queries at search time. |
-| Verifier | `mongodb/rerank-3-lite` through OpenRouter's `/rerank` endpoint. Scores the top 30 candidates' evidence cards against the raw query. |
+| Verifier | `mongodb/rerank-3-lite` through OpenRouter's `/rerank` endpoint; PR 28 (pending) switches the default to `mongodb/rerank-2.5`. Scores the top 30 candidates' evidence cards against the raw query. Model, depth, weight and card length can be overridden per request. |
 | Disk caches | Query embeddings and LLM parses persist across restarts, so repeated eval runs are cheap. Late parses that miss the deadline are still cached. |
 
 Everything runs in Docker through `run.sh`, which needs nothing else installed. The API container is
@@ -158,6 +158,11 @@ for ablations; with the graph off, its filters become text hints and `notes` say
 - **Graph.** Required constraints are compiled to Cypher (`domain/people/graph.py`) and produce the
   candidate set, up to 2,000. Soft constraints only add to a match count. If required constraints
   match nothing, the result is empty with a note. Nothing is relaxed.
+- **Nested plans.** A constraint with `op: "where"` carries a plan over a linked entity type
+  ("companies founded by former Uber employees"). Structural nested plans compile into the same
+  Cypher statement as `CALL` preludes that collect keys, innermost first, and the outer match filters
+  on those keys. Nested plans with a text part run as their own search first. See decision 12 in
+  [design-decisions.md](design-decisions.md).
 - **Text.** Hybrid search in LanceDB, restricted to the graph candidates, with temporal and
   same-job scoping where the plan asks for it.
 - **Fuse.** Reciprocal-rank fusion (k=60) over the text rank and the graph rank. The graph rank is
@@ -172,7 +177,11 @@ The verifier sends the raw query and an evidence card for each of the top 30 fus
 the reranker. Its min-max normalised score is blended 50/50 with the fused score. It only runs if the
 remaining request budget (1,000 ms total, minus a safety margin) allows; otherwise the fused order
 stands and a note says so. Queries whose plan is fully structured (for example "people who work at
-Google") skip it.
+Google") and count-ordered queries skip it. Scores are cached per (model, query, document), so a
+deeper rerank only pays for unseen documents.
+
+Pending in PR 28: the verifier always gets at least 400 ms (`PS_VERIFY_MIN_MS`), even if the request
+then runs past 1 s, and the default model becomes `mongodb/rerank-2.5`.
 
 ### 7. Respond
 
@@ -223,6 +232,9 @@ Notes on the ingest:
   took 134 s.
 
 ## Latency budget
+
+These are the numbers from before the evening's changes. They do not yet include PR 28's
+guaranteed 400 ms for the verifier, which will raise the tail above 1 s on slow parses.
 
 Measured cold (no cache) on Jarrah's Mac over 122 queries (eval round 8), with the current
 defaults:

@@ -40,7 +40,8 @@ scored 0.75 on synthetic and 0.49 on roles, which changed the reading of the abl
 
 | Set | Queries | Truth | Origin |
 |---|---|---|---|
-| `synthetic.jsonl` | 281 (v1), 337 (v2) | Exact for structured templates; LLM-judged for semantic ones in v2 | Generated from corpus records by template |
+| `synthetic.jsonl` | 281 (v1); v2 labelled: 238 | Exact for structured templates; LLM-judged for semantic ones in v2 | Generated from corpus records by template. v2 is on the `llm-labels` branch, not yet on `main` |
+| `multihop/multihop.jsonl` | 120 | Exact, computed by code from structured fields | 6 templates, 2 to 3 hops (PR 31) |
 | `role_semantic.jsonl` | 45 | Heuristic, later LLM | Fuzzy role queries ("sales leaders", "experienced devs") |
 | `sample_people.jsonl` | 178 | LLM-labelled (pending) | 190 supplied queries, made answerable |
 | `sample_companies.jsonl` | 226 | LLM-labelled (pending) | 247 supplied queries, made answerable |
@@ -104,7 +105,26 @@ company, past company, school, past-then-current, coworkers, companies employing
 company, company concepts and sectors, sector with size or founding year). Queries whose answer set
 ends up under 2 are dropped; queries over 300 are kept as precision-only "broad" queries.
 
-At 16:24, 117 of 214 semantic queries were labelled (93 with answer sets, 23 broad).
+Labelling finished within the $50 cap and is committed to the `llm-labels` branch (not yet merged
+to `main`). After queries with fewer than 2 answers were dropped, the set has **238 queries**:
+
+| Truth | Train | Held-out | Total |
+|---|---|---|---|
+| Exact (structured) | 34 | 86 | 120 |
+| LLM-judged answer sets | 25 | 64 | 89 |
+| Broad, precision-only (judge on demand) | 11 | 18 | 29 |
+
+The judge was `gpt-5-mini` over pools screened by DeepSeek V4.1 Flash and `gpt-5-nano`. The same
+branch has a train-only diagnostic query ("experienced devs in ai companies": 199 relevant of 657
+screened in). Headline numbers in these docs have not yet been re-scored against v2.
+
+### Multi-hop set (PR 31)
+
+None of the earlier sets had true multi-hop queries, where a constraint applies to a record reached
+through another relation. `evals/multihop/` has 120 queries from 6 templates with 2 or 3 hops, for
+example "companies whose C-suite includes a Stanford alum". Truth is computed exactly by code from
+structured fields, with the usual frozen 30/70 split (84 held-out). Results are in decision 12 of
+[design-decisions.md](design-decisions.md).
 
 ### Answerable sample sets (PR 22, 15:04)
 
@@ -138,6 +158,10 @@ model 10 queries per call, and cost $0.78 for the full run. Labelling these sets
 | about 15:55 | Latency arms, cold | Raw-query vector: p90 971 ms, P@min 0.514 | Default on (PR 24) |
 | about 16:05 | Sibling tags | Held-out 0.508 to 0.538, R@20 0.300 to 0.327 | Default on (PR 25) |
 | about 16:10 | Lexical with graph on | Held-out 0.62 with or without | Under review |
+| 16:47 | Rerank model (PR 21) | 12 models, 344 queries: rerank-2.5 at depth 30 gives role R@10 0.45, p95 373 ms | Merged as options |
+| 16:45 | Multi-hop nested plans | Held-out P@min 0.282 to 0.639, then 0.689 single-statement | Merged (PRs 31, 32) |
+| evening | Score every graph candidate (PR 28) | Held-out P@min 0.482 vs 0.493, R@20 0.311 vs 0.320; +90 ms, +0.6 GB | Reverted |
+| evening | rerank-2.5 vs 3-lite, held-out | R@20 0.355 vs 0.320, half the empty results | Default in PR 28 (pending) |
 
 The soft-tags result is the clearest case for the held-out rule: it would have shipped on train.
 
@@ -158,7 +182,10 @@ Precision losses on train, grouped at 14:51:
 Recall losses on train, found at about 16:15, are the current focus. Held-out R@10 is about 0.24:
 
 - Text search inside a graph candidate set is limited to 240 hits, against 770 to 1,935 graph
-  candidates for broad queries, so many true candidates never get a text score.
+  candidates for broad queries, so many true candidates never get a text score. Scoring nearly all
+  of them was tried in PR 28 and reverted: held-out P@min 0.482 vs 0.493 and R@20 0.311 vs 0.320,
+  within noise, for about 90 ms more text time and 0.6 GB more peak memory. The cap was not the
+  bottleneck it looked like on train.
 - A hard "senior" filter excludes people whose title says "Staff" or "Principal" but whose recorded
   seniority is different.
 - School names that do not resolve to the corpus spelling.

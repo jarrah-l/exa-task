@@ -88,17 +88,28 @@ They were replaced with examples that appear in none ("toys and games" is the cu
 
 To add a filterable attribute to this corpus: add a `[[fields]]` entry with its `kind` to
 `domain/people/schema.toml`, and a condition for it in `CONDITIONS` in `domain/people/graph.py` if
-the graph evaluates it. The prompt, routing and resolution pick it up from the catalog.
+the graph evaluates it. The prompt, routing and resolution pick it up from the catalog. After the
+graph-config refactor lands, the Cypher condition will also be a config entry.
 
 To support a different corpus, write a new package beside `domain/people/` with its own schema,
 prompt file, graph compiler and ingest, and wire it in `app.py`. This has not been tried. The main
 risk is that the Cypher compiler and the ingest are still hand-written per domain, which is the
-largest piece of domain code (`graph.py` is about 500 lines).
+largest piece of domain code (`graph.py` is about 500 lines). The refactor described below is
+meant to remove that.
 
 ## Where the boundary is still imperfect
 
-- `graph.py` maps each field to a Cypher fragment by hand. A schema-driven compiler (fields declare
-  their node, relationship and property) would move most of it into data.
+- `graph.py` maps each field to a Cypher fragment by hand. **In progress (no PR yet):** Jarrah asked
+  why this code exists at all, and a refactor is moving it out. Node and edge types, how each field
+  maps onto the graph, current and past job semantics, record-to-property mapping and card layouts
+  go into config (`schema.toml` and a new `ingest.toml`), read by one generic Cypher compiler in core.
+  `staff_past_employer`, `staff_school` and `founder_school` become config shorthands for nested
+  `employee where {...}` plans, so their hand-written multi-hop Cypher goes away. Coverage, value
+  stats, vocabularies and name tables are derived at ingest from that mapping. The remaining word
+  lists (company suffixes, place aliases, a title-to-seniority fallback that fills about 6% of jobs)
+  stay as config data. The goal is a domain folder holding only data files. The refactor will be
+  checked by confirming ingest produces identical records, then by held-out and multi-hop evals
+  before and after.
 - The fallback parser's behaviour (spot company and school names) is domain code. It could be
   expressed as "entity-kind fields with a gazetteer" and moved to core.
 - `prompt.toml` guidance includes rules learned from failures, for example that "at X" puts role and

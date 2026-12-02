@@ -30,8 +30,9 @@ Related: the top-level [README](../README.md) (running the service, parameters, 
 - **Measured on held-out data.** Every eval set has a frozen 30/70 train/held-out split. Truth for
   semantic queries is LLM-judged per record.
 - **Numbers at the end of the day.** Held-out P@min(10, n) about 0.51 to 0.54, against 0.45 before
-  the zero-shot work. Held-out R@10 about 0.24 to 0.26. Uncached p90 latency 971 ms with reranking.
-  Recall is the main weakness.
+  the zero-shot work. Held-out R@10 about 0.24 to 0.26. Multi-hop held-out P@min 0.689 (0.282 before
+  nested plans). Uncached p90 latency 971 ms with reranking, before PR 28's guaranteed 400 ms for the
+  verifier. Recall is the main weakness. These have not yet been re-scored on the v2 labels.
 
 ## Keeping these documents current
 

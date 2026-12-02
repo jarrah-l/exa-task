@@ -126,6 +126,10 @@ follow-up fixes, held-out P@min was 0.488 without the verifier and 0.555 with it
 each and by admitting "sibling" tags that mostly co-occur with the matched ones
 (`PS_TAG_SIBLING_SHARE=0.5`, learned from co-occurrence across companies).
 
+**Pending (PR 28).** Siblings will be admitted on the 95% Wilson lower bound of their overlap share
+instead of the raw share. Tags carried by one or two records passed at 1.0, so "ai companies" pulled
+in about 300 siblings ("microsoft word", "rfp").
+
 **Evidence.**
 - `tau` 0.6 to 0.7 gained 0.04 to 0.05 P@10 on train and held on held-out.
 - Soft tags (rank instead of filter) won on train but lost on held-out (0.544 vs 0.561), so they were
@@ -165,9 +169,27 @@ Jarrah wanted it if latency allowed and evals proved it. The verifier was the la
 in the zero-shot work (decision 6). Depth 30 beat 50 cold (held-out P@10 0.499 vs 0.482) because
 the larger batch timed out more often.
 
-**Open question.** A separate comparison of 12 OpenRouter rerank models is in progress (PR 21).
-Voyage `rerank-2.5-lite` raised R@10 from 0.39 to 0.45 at about 350 ms and $0.0002 per query.
-Richer evidence cards are behind `PS_VERIFY_RICH_CARDS`.
+**Model comparison (PR 21, merged).** PR 21 compared 12 OpenRouter rerank models over 344 queries
+on the Mac, for about $4.60, and added per-request overrides (`?rerank=<model>|none`, `rerank_depth`,
+`rerank_weight`, `rerank_chars`, `deadline_ms`), a per-document score cache, and cost reporting in the
+response. Findings:
+
+- On the 45 fuzzy-role queries, reranking lifts R@10 from 0.39 to about 0.45 and P@5 from 0.41 to
+  about 0.50. Graph-only queries move by ±0.01.
+- No model gets rerank p95 under 300 ms at a useful depth, because one OpenRouter round trip is
+  already about 250 ms.
+- The best setting was `mongodb/rerank-2.5` at depth 30 with 300-character cards: R@10 0.45, p50/p95
+  291/373 ms, $0.00008 per query. Qwen3 0.6B was worse than no rerank. Cohere v3.5 and 4 cost 10 to
+  15 times more for no gain. Nemotron scored best but is rate-limited.
+- Richer cards (up to 400 characters of profile summary or company description) are opt-in
+  (`PS_VERIFY_RICH_CARDS`, `PS_VERIFY_MAX_CHARS`). The default card is unchanged.
+
+**Pending (PR 28): rerank-2.5 by default, with a guaranteed 400 ms.** On held-out, rerank-2.5 beat
+3-lite on R@20 (0.355 vs 0.320) and halved the empty results, with rerank p95 about 420 ms. Cold, the
+verifier had been skipped on 9 to 17 of 85 held-out queries because parse and retrieval used up the
+1 s budget. `PS_VERIFY_MIN_MS=400` gives the verifier 400 ms even when that takes the request past
+1 s. Jarrah chose a reranker that always runs over a strict 1 s p90 (2026-12-02). Until PR 28
+merges, `main` still runs 3-lite under the strict budget.
 
 ## 10. Latency: overlap the embedding with the parse
 
@@ -200,8 +222,31 @@ soft bonus is exposed for tuning.
 "Which companies hired the most people from Meta" is a counted constraint: rank companies by the
 number of staff with Meta as a past employer. PR 19 first wired this to specific fields, then
 generalised it: any field on a related record (a "scope" in the schema) can be counted. Hiring verbs
-are never read as company names. Nested `where` plans for true multi-hop queries are in progress
-(see [future-work.md](future-work.md)).
+are never read as company names.
+
+**Multi-hop: nested plans (PRs 31 and 32, merged; PR 33 pending).** Queries such as "companies
+whose C-suite includes a Stanford alum" or "people working at companies founded by former Uber
+employees" had no structured form. The parser fell back to one-hop shortcut fields
+(`staff_past_employer`, `founder_school`) or to text search.
+
+- A field that links to another entity type (`links` in `schema.toml`) accepts `op: "where"`, whose
+  value is a plan over the linked type, up to depth 3. The prompt offers it from the schema, so any
+  path the schema allows works without a dedicated field.
+- Job facts (seniority, function) inside an `employee` nested plan are checked on the linking job.
+  "Founded by ex-Googlers" means a Founder job at this company plus a former Google job.
+- PR 31 executed nested plans innermost first, one round trip each. PR 32 compiles structural nested
+  plans into a single Cypher statement, with each nested plan as a `CALL` prelude that collects keys,
+  so the outer match starts from an index seek. An inline `EXISTS` form was tried first and
+  re-evaluated the nested pattern for every outer row (up to 2 s).
+- PR 33 (pending) starts each prelude from the entities it names rather than from every company.
+  Warm graph step for "people who work alongside former LendingClub employees": 402 ms to 3 ms. It
+  also stops dropping text facts inside nested plans ("ex-Google **engineers**"). Its cloud
+  regression run is pending.
+
+On the 120-query multi-hop set (84 held-out), held-out P@min(10, n) went from 0.282 on `main` before
+PR 31 to 0.639 with nested plans and linking-job checks, and 0.689 (R@10 0.603, from 0.273) with the
+single-statement form. The data labels founder-CEOs "Founder" rather than "C-Level", so "C-level
+executives at companies founded by ex-Google employees" is correctly empty.
 
 ## 13. Duplicate profiles are collapsed at ingest
 

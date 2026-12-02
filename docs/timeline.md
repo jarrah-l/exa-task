@@ -115,7 +115,7 @@ This took longer than it should have.
   seniority sets, closed values are soft unless named, roles default to current, verifier on.
   PR 23 (alternate names) merged.
 
-## 15:22 to 16:20: held-out discipline, latency, tags, core cleanup
+## 15:22 to 16:25: held-out discipline, latency, tags, core cleanup
 
 - 15:22: the process rule: diagnose on train, report held-out. Round 4 held-out: main 0.452, the
   zero-shot branch with verifier 0.509.
@@ -139,14 +139,28 @@ This took longer than it should have.
   the core prompt, and turned siblings on. Merged 16:25.
 - 16:14: PR 26, parallel eval harness and free re-scoring. Cloud evals ran 526 queries in 85 s
   (PR 27).
-- Recall analysis on train found the 240-hit cap on scoped text search; PR 28 (open) text-scores
-  most graph candidates.
+- Recall analysis on train found the 240-hit cap on scoped text search; PR 28 first text-scored
+  most graph candidates (later reverted, see below).
 
-## State at the end of the day
+## 16:25 to 16:55: evening
 
-See [future-work.md](future-work.md) for what is in flight. In short: synthetic v2 labelling was
-about half done within the $50 cap; multi-hop and text-query experiments were running; the rerank
-comparison (PR 21) and the recall fix (PR 28) were open. Total OpenRouter spend was about $47.
+- Synthetic v2 labelling finished within the $50 cap: 238 queries (120 exact, 89 LLM-judged, 29
+  broad), committed to the `llm-labels` branch. Not yet merged.
+- 16:42: PR 29 (cloud eval config) merged. The Mac hit 7 of 8 GB swap, so quality runs moved to the
+  cloud and the Mac kept only latency work.
+- 16:42: Jarrah asked why `domain/people/graph.py` holds so much domain-specific code, and said it
+  should be config, learned at ingest, or inferred by the LLM. A refactor to move it into config
+  started (no PR yet).
+- 16:43 and 16:45: PRs 31 and 32 merged. Multi-hop held-out P@min went from 0.282 to 0.689. PR 33
+  (prelude anchoring, 402 ms to 3 ms on the slowest shape) is open, waiting on a regression run.
+- 16:47: PR 21 merged: rerank options and the 12-model comparison.
+- PR 28 changed scope. Text-scoring every graph candidate gave no held-out gain and was reverted.
+  The PR now fixes the API's memory growth (glibc arenas), tightens sibling tags, and makes
+  rerank-2.5 the default with a guaranteed 400 ms. Jarrah chose the guaranteed reranker over a
+  strict 1 s p90. Open, waiting on a cold held-out run and a memory curve.
+
+See [future-work.md](future-work.md) for everything pending. Total OpenRouter spend was about $47
+at 16:18; the evening's runs added a few dollars.
 
 ## What we abandoned
 
@@ -162,6 +176,8 @@ comparison (PR 21) and the recall fix (PR 28) were open. Total OpenRouter spend 
 | Soft tag constraints | about 15:40 | Lost on held-out |
 | Speculative text search, local vocabulary hints | about 15:55 | Did not help cold latency or quality |
 | Tag frequency cap | about 16:00 | No gain |
+| Text-scoring every graph candidate | evening (PR 28) | No held-out gain; +90 ms and +0.6 GB |
+| Inline `EXISTS` for nested plans | 16:45 (PR 32) | Re-evaluated per outer row, up to 2 s |
 
 ## Pull requests
 
@@ -191,8 +207,12 @@ comparison (PR 21) and the recall fix (PR 28) were open. Total OpenRouter spend 
 | 26 | 16:17 | Parallel eval harness, free re-scoring |
 | 25 | 16:25 | Core domain-agnostic: prompt and schema as config |
 | 27 | 16:26 | Quality evals in a cloud session |
+| 29 | 16:42 | Cloud evals config cleanup |
+| 31 | 16:43 | Multi-hop: nested where plans and eval set |
+| 32 | 16:45 | Multi-hop: nested plans as CALL preludes |
+| 21 | 16:47 | Rerank options and model comparison |
 | 10 | closed | Superseded by 15 |
 | 18 | closed | Rejected: hand-written heuristics |
-| 21 | open | Rerank model comparison |
-| 28 | open | Text-score most graph candidates |
-| 29 | open | Cloud evals config cleanup |
+| 28 | open | Memory fix, rerank-2.5 with guaranteed 400 ms, tighter siblings |
+| 30 | open | This documentation |
+| 33 | open | Multi-hop preludes start from named entities |
