@@ -1,12 +1,11 @@
-"""Verification (reranking): rescore the fused top candidates against the original query with a cross-encoder.
+"""Verification: rescore the fused top candidates against the original query with a cross-encoder.
 
 Retrieval ranks by rank-fused signals; a cross-encoder reads the query together with each candidate's
 facts and judges the pair directly, which catches near misses retrieval cannot see. It is optional and
 bounded by the request's latency budget: if it is late or fails, the fused order stands.
 
-Which model, how many candidates (depth) and how much the verifier's score counts against the fused
-score (weight) are ``VerifyOptions``: server defaults that a request may override, so evals can compare
-rerank models side by side on one running service.
+The server's verifier has default model, depth and weight; a request can override them
+(``RerankOverrides``), which is how evals compare rerank models side by side on one running service.
 """
 
 from __future__ import annotations
@@ -17,9 +16,13 @@ from dataclasses import dataclass, replace
 from typing import Awaitable, Callable
 
 from . import trace
+from .catalog import FieldCatalog, FieldKind
 from .interfaces import Scored, Scorer
 from .ranking import Fused
+from .routing import ExecutionPlan
 
+# Field kinds whose constraints are judged by meaning; named entities, numbers and places are exact.
+SEMANTIC_KINDS = {FieldKind.TEXT, FieldKind.TAGS, FieldKind.CLOSED}
 # Time held back from the verifier for building and serialising the response.
 SAFETY_MARGIN_MS = 50
 # With less than this left, a rerank call cannot plausibly finish.
@@ -29,12 +32,13 @@ CardLoader = Callable[[list[str]], Awaitable[dict[str, str]]]
 
 
 @dataclass(frozen=True)
-class VerifyOptions:
-    enabled: bool = False
-    model: str = "mongodb/rerank-3-lite"
-    depth: int = 50  # fused candidates rescored
-    weight: float = 0.5  # share of the blended score taken from the verifier (1.0 = verifier order only)
-    max_chars: int | None = None  # cut each card to this many characters (fewer tokens, faster); None = whole card
+class RerankOverrides:
+    """Per-request changes to the server's verifier; None keeps the server's value."""
+
+    model: str | None = None
+    depth: int | None = None
+    weight: float | None = None
+    max_chars: int | None = None  # cut each card to this many characters (fewer tokens, faster)
 
 
 @dataclass
@@ -48,6 +52,17 @@ class Verified:
     fallback: str | None = None  # why the fused order was kept, if it was
 
 
+def needs_verification(ex: ExecutionPlan, catalog: FieldCatalog) -> bool:
+    """False for queries made only of exact lookups (names, numbers, places), which retrieval already gets right."""
+    if ex.text_query:
+        return True
+    for c in [*ex.graph, *ex.expansions]:
+        spec = catalog.get(c.field)
+        if spec and spec.kind in SEMANTIC_KINDS:
+            return True
+    return False
+
+
 def _min_max(values: list[float]) -> list[float]:
     low, high = min(values), max(values)
     return [(v - low) / (high - low) if high > low else 0.0 for v in values]
@@ -55,8 +70,9 @@ def _min_max(values: list[float]) -> list[float]:
 
 class Verifier:
     def __init__(self, scorer: Scorer, depth: int = 50, weight: float = 0.5, margin_ms: float = SAFETY_MARGIN_MS,
-                 min_budget_ms: float = MIN_BUDGET_MS, max_chars: int | None = None):
+                 min_budget_ms: float = MIN_BUDGET_MS, model: str = "", max_chars: int | None = None):
         self.scorer = scorer
+        self.model = model  # for reporting only
         self.max_chars = max_chars
         self.depth = depth
         self.weight = weight
@@ -78,11 +94,12 @@ class Verifier:
         except Exception as e:  # any failure of the scorer or the card lookup must leave search working
             return self._fallback(fused, type(e).__name__, t0)
         ms = round((time.perf_counter() - t0) * 1000, 1)
+        scores = scored.scores
 
         blended = [self.weight * v + (1 - self.weight) * f
-                   for v, f in zip(_min_max(scored.scores), _min_max([c.score for c in head]))]
+                   for v, f in zip(_min_max(scores), _min_max([c.score for c in head]))]
         rescored = [replace(c, score=b, breakdown={**c.breakdown, "verify": raw})
-                    for c, b, raw in zip(head, blended, scored.scores)]
+                    for c, b, raw in zip(head, blended, scores)]
         rescored.sort(key=lambda c: c.score, reverse=True)  # stable: ties keep the fused order
         trace.record("verify", weight=self.weight, ms=ms, cached=scored.cached,
                      scores={c.id: round(c.breakdown["verify"], 4) for c in rescored})

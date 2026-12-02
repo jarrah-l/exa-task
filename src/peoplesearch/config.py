@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     index_dir: Path = Path("var/lancedb")  # LanceDB lives on local disk; it is embedded, not a server
     # Persistent cache of API results (query embeddings, LLM plans), so reruns never pay twice.
     api_cache_path: Path = Path("var/api_cache.sqlite")
+    # Optional groups of equivalent names, e.g. [["Facebook", "Meta"]] (see core/synonyms.py).
+    synonyms_path: Path = Path("data/synonyms.json")
 
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"
@@ -42,18 +44,43 @@ class Settings(BaseSettings):
     # How long the pipeline waits for the LLM plan before falling back to the rule-based plan.
     llm_deadline_ms: int = 650
 
-    # --- verification: a cross-encoder (reranker) rescoring the fused top candidates against the query ---
-    # Requests can override each of these (?rerank=<model>|none, ?rerank_depth=, ?rerank_weight=).
-    verify_enabled: bool = False
-    verify_model: str = "mongodb/rerank-3-lite"  # any OpenRouter rerank model
-    verify_depth: int = 50  # fused candidates rescored
+    # --- verification: a cross-encoder rescoring the fused top candidates against the query ---
+    # On by default: in the ablation (122 industry/role queries) it lifted P@10 from 0.42 to 0.53 (main: 0.47) at a p95 of
+    # ~530 ms. Requests can override with ?verify=.
+    verify_enabled: bool = True
+    verify_model: str = "mongodb/rerank-3-lite"
+    verify_depth: int = 30  # fused candidates rescored; 30 beat 50 cold (held-out P@10 0.499 vs 0.482)
     verify_weight: float = 0.5  # share of the blended score taken from the verifier
     # Whole-request latency budget; the verifier gets what parsing and retrieval left over.
-    total_deadline_ms: int = 900
+    # 1000 so the verifier fits on most cold queries (target: uncached p90 under 1 s with reranking).
+    total_deadline_ms: int = 1000
 
     # --- search -----------------------------------------------------------
     default_k: int = 25
     max_graph_candidates: int = 2000
+    # TAGS fields (company industry/categories): a phrase matches vocabulary values at cosine >= tag_tau,
+    # at most tag_limit values per field.
+    tag_tau: float = 0.7  # tuned on the train split (0.6 -> 0.7: +0.04-0.05 P@10), held on held-out
+    tag_limit: int = 300
+    # Experiments (off when unset): also admit tags that mostly co-occur with the matched ones, and drop
+    # similarity-only matches carried by more than this share of companies. Need INGEST_VERSION >= 6.
+    tag_sibling_share: float | None = None
+    tag_max_share: float | None = None
+    # Fusion bonus per satisfied soft constraint, in RRF units (core.ranking.RankWeights.soft_match).
+    soft_match_weight: float = 0.5
+    # Latency: embed the raw query (started while the LLM parses) for vector search, not the plan's text.
+    vector_from_query: bool = False
+    # Latency: run text search on the raw query while the LLM parses, and reuse it when the plan allows.
+    speculative_text: bool = False
+    # Show the LLM parser the vocabulary values that contain words of the query, so it can answer with
+    # real values (resolved from stored vectors, no embedding call). Requests can override with ?hints=.
+    vocab_hints: bool = False
+    # Optional in-process model (an ONNX export plus tokenizer.json, e.g. bge-small-en-v1.5) used only to
+    # add the vocabulary values nearest the whole query to those hints. Its vectors are built with
+    # ``peoplesearch vocab-local``. Unset: hints use word matches alone.
+    value_embedder_dir: Path | None = None
+    value_embedder_pooling: str = "cls"  # "cls" for BGE models, "mean" for MiniLM-style ones
+    hint_neighbours: int = 8  # values per vocabulary taken from the local model
     # Retrieval systems searches may use: any of vector, lexical, graph (comma separated), or "all".
     # Requests can override this with ?backends=. Mainly for ablations.
     backends: str = "all"

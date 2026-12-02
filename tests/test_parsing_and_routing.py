@@ -1,4 +1,4 @@
-"""Unit tests that need no databases: rule parser, LLM-output validation, routing, fusion, Cypher compilation."""
+"""Unit tests that need no databases: fallback parser, prompt rendering, LLM-output validation, routing, fusion, Cypher compilation."""
 
 import asyncio
 
@@ -13,77 +13,54 @@ from peoplesearch.core.routing import route
 from peoplesearch.domain.people.catalog import CATALOG, ENTITIES
 from peoplesearch.domain.people.gazetteer import Gazetteer
 from peoplesearch.domain.people.graph import compile_person_query
-from peoplesearch.domain.people.rule_parser import RuleParser
+from peoplesearch.domain.people.fallback_parser import FallbackParser
 
 
 @pytest.fixture(scope="module")
-def parser() -> RuleParser:
+def parser() -> FallbackParser:
     gaz = Gazetteer(
         companies={"google": [("1", 20)], "openai": [("2", 70)], "salesforce": [("3", 130)],
-                   "harness": [("4", 1)], "yahoo": [("5", 3)], "yandex": [("6", 1)]},
+                   "harness": [("4", 1)], "yahoo": [("5", 3)], "new relic": [("6", 12)]},
         schools={"stanford": [("stanford university", 200)], "berkeley": [("uc berkeley", 300)]},
         places={"san francisco", "berlin", "seattle"},
         display={"1": "Google", "2": "OpenAI", "3": "Salesforce", "stanford university": "Stanford University"},
     )
-    return RuleParser(gaz)
+    return FallbackParser(gaz)
 
 
 def fields(plan: QueryPlan) -> dict[str, Constraint]:
     return {c.field: c for c in plan.constraints}
 
 
-def test_employer_current(parser):
-    f = fields(parser.parse_sync("people that work at google"))
-    assert f["employer"].resolved == ["1"] and f["employer"].temporal is Temporal.CURRENT
+def test_fallback_spots_known_company_and_keeps_whole_query_as_text(parser):
+    plan = parser.parse_sync("engineers who worked at openai")
+    assert fields(plan)["employer"].resolved == ["2"]
+    assert plan.text_query == "engineers who worked at openai" and plan.target == "person"
 
 
-def test_former_employer_and_no_junk_text(parser):
-    plan = parser.parse_sync("people who worked at openai and have since left")
-    assert fields(plan)["employer"].temporal is Temporal.FORMER
-    assert plan.text_query is None
+def test_fallback_spots_school_and_multiword_names(parser):
+    f = fields(parser.parse_sync("new relic people who studied at stanford"))
+    assert f["employer"].resolved == ["6"] and f["school"].resolved == ["stanford university"]
 
 
-def test_company_names_need_a_cue(parser):
-    # "harness" is a company in the gazetteer but here it is just a verb.
-    plan = parser.parse_sync("engineers who harness llms")
-    assert "employer" not in fields(plan)
+def test_fallback_ignores_rare_one_word_names(parser):
+    # "harness" is a company in the gazetteer but a barely-known one, and here just a verb.
+    assert not fields(parser.parse_sync("engineers who harness llms"))
 
 
-def test_employer_list_chain(parser):
-    f = fields(parser.parse_sync("google or yandex or yahoo engineers based in zurich"))
-    assert set(f["employer"].resolved) == {"1", "5", "6"}
-    assert f["location"].value == ["zurich"]  # unknown place after "based in" is still a location
-    assert "title" in f
+def test_fallback_uses_company_field_for_company_target(parser):
+    plan = parser.parse_sync("companies like google", target="company")
+    assert plan.target == "company" and fields(plan)["company"].resolved == ["1"]
+    assert "school" not in fields(parser.parse_sync("stanford", target="company"))
 
 
-def test_roles_and_soft_seniority(parser):
-    plan = parser.parse_sync("senior backend engineers in Berlin")
-    f = fields(plan)
-    assert f["location"].value == ["berlin"]
-    assert "engineer" in f["title"].value
-    assert f["seniority"].required is False  # "senior" ranks, does not filter
-    assert "backend" in plan.text_query
-
-
-def test_function_and_leaders(parser):
-    f = fields(parser.parse_sync("sales leaders at salesforce"))
-    assert f["function"].value == ["Sales"] and "Director" in f["seniority"].value
-
-
-def test_school_needs_education_cue(parser):
-    assert "school" in fields(parser.parse_sync("engineers with a masters degree from stanford"))
-
-
-def test_company_target(parser):
-    plan = parser.parse_sync("email marketing companies similar to reply.io")
-    assert plan.target == "company"
-    sim = fields(plan)["similar_company"]
-    assert sim.required is False  # boosts company search rather than filtering it
-    assert parser.parse_sync("head of ai at companies similar to pitchbook").target == "person"
+def test_fallback_on_empty_query(parser):
+    plan = parser.parse_sync("   ")
+    assert plan.constraints == [] and plan.text_query is None
 
 
 def _domain() -> Domain:
-    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, rule_parser=None, resolver=None)
+    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, fallback_parser=None, resolver=None)
 
 
 def test_validate_plan_drops_invalid_llm_output():
@@ -151,34 +128,60 @@ def test_speculative_parser_falls_back_on_deadline():
     assert plan.parser == "fast" and plan.notes
 
 
-def test_company_described_by_its_staff(parser):
-    plan = parser.parse_sync("companies with ex-google people on staff")
-    assert plan.target == "company"
-    assert fields(plan)["staff_past_employer"].resolved == ["1"]
-
-
-def test_company_founded_by_alumni(parser):
-    plan = parser.parse_sync("startups founded by stanford graduates")
-    assert plan.target == "company"
-    assert fields(plan)["founder_school"].resolved == ["stanford university"]
-
-def test_llm_plan_values_are_mapped_onto_closed_vocabularies():
+def test_closed_values_match_case_insensitively_and_unknown_are_dropped():
     from types import SimpleNamespace
 
-    from peoplesearch.core.parsing import validate_plan
-    from peoplesearch.domain.people.catalog import CATALOG
-
     domain = SimpleNamespace(catalog=CATALOG, entities={"person": None}, default_target="person")
-
     raw = {"constraints": [
-        {"field": "seniority", "op": "in", "value": ["Director", "VP", "chief", "wizard"], "temporal": "current"},
+        {"field": "seniority", "op": "in", "value": ["director", "VP", "wizard"], "temporal": "current"},
         {"field": "function", "op": "in", "value": ["sales"], "temporal": "current"},
     ]}
     plan = validate_plan(raw, "q", domain, "person", parser="llm")
     seniority, function = plan.constraints
-    assert seniority.value == ["Director", "President/Vice President", "Vice President", "C-Level"]
-    assert function.value == ["Sales"]
-    assert any("wizard" in n for n in plan.notes)
+    assert seniority.value == ["Director"] and function.value == ["Sales"]
+    assert any("VP" in n and "wizard" in n for n in plan.notes)
+
+
+def test_closed_values_come_from_field_stats_when_present():
+    from types import SimpleNamespace
+
+    domain = SimpleNamespace(catalog=CATALOG, entities={"person": None}, default_target="person",
+                             field_stats={"seniority": {"values": {"Director": 40, "Staff": 7}}})
+    raw = {"constraints": [{"field": "seniority", "op": "in", "value": ["staff", "C-Level"]}]}
+    plan = validate_plan(raw, "q", domain, "person", parser="llm")
+    assert plan.constraints[0].value == ["Staff"]
+
+
+def _prompt_domain(**kw) -> Domain:
+    from peoplesearch.domain.people.prompts import EXAMPLES, GUIDANCE
+
+    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, fallback_parser=None, resolver=None,
+                  llm_guidance=GUIDANCE, llm_examples=EXAMPLES, **kw)
+
+
+def test_prompt_lists_fields_per_target_with_per_kind_instructions():
+    from peoplesearch.core.parsing import render_prompt
+
+    prompt = render_prompt(_prompt_domain())
+    for kind in ("entity", "closed", "tags", "text", "number", "place", "exemplar"):
+        assert f"\n- {kind}: " in prompt
+    person, company = prompt.index("Fields when target is person:"), prompt.index("Fields when target is company:")
+    assert person < prompt.index("- employer_industry (tags") < company < prompt.index("- industry (tags")
+    assert "spelling out abbreviations" in prompt and "soft ranges" in prompt
+    assert len(prompt) < 8000 and prompt.count("\nQuery:") <= 4
+
+
+def test_prompt_uses_field_stats_and_has_no_vocabulary_patches():
+    from peoplesearch.core.parsing import render_prompt
+
+    stats = {"seniority": {"values": {"Director": 40, "Manager": 25}},
+             "headcount": {"min": 1, "max": 9e5, "p10": 3, "p50": 20, "p90": 900}}
+    prompt = render_prompt(_prompt_domain(field_stats=stats))
+    assert "Values: Director (40), Manager (25)" in prompt
+    assert "p10 3, p50 20, p90 900" in prompt
+    assert "Senior, Specialist" not in prompt  # catalog list replaced by the data's values
+    for patch in ("evp", "c-suite", "sdr", "ROLE_TERMS"):
+        assert patch not in prompt.lower()
 
 
 def test_role_search_stays_on_the_matched_employer():
@@ -252,3 +255,63 @@ def test_llm_replies_persist_across_instances(tmp_path):
     for _ in range(2):  # two "server processes"
         plan = asyncio.run(LLMParser(domain, client, "m", disk_cache=DiskCache(path, "p")).parse("q"))
     assert len(calls) == 1 and plan.text_query == "x"
+
+
+def test_company_field_on_a_person_is_read_as_the_field_with_the_same_vocabulary():
+    from peoplesearch.core.parsing import validate_plan
+
+    raw = {"target": "person", "constraints": [
+        {"field": "industry", "op": "match", "value": ["artificial intelligence"], "required": True},
+        {"field": "headcount", "op": "range", "value": [100, None]}]}
+    plan = validate_plan(raw, "devs at ai companies", _prompt_domain(), None, "llm")
+    assert [c.field for c in plan.constraints] == ["employer_industry"]
+    assert any("read it as 'employer_industry'" in n for n in plan.notes)
+    assert any("unsupported field 'headcount'" in n for n in plan.notes)
+
+
+
+def test_closed_values_rank_unless_marked_required():
+    raw = {"target": "person", "constraints": [
+        {"field": "function", "op": "in", "value": ["Engineering and Technical"]},
+        {"field": "seniority", "op": "in", "value": ["Director"], "required": True, "negate": True},
+        {"field": "school", "op": "in", "value": ["Stanford University"], "required": True}]}
+    plan = validate_plan(raw, "technical founders from stanford", _prompt_domain(), None, "llm")
+    required = {c.field: c.required for c in plan.constraints}
+    assert required == {"function": False, "seniority": True, "school": True}
+
+
+def test_fallback_plan_takes_the_target_nearest_the_query_when_the_llm_is_late():
+    import numpy as np
+
+    from peoplesearch.core.target import TargetChooser
+
+    space = {"person: people": [1, 0], "company: firms": [0, 1], "consulting firms with 50-500 staff": [0.2, 1]}
+    chooser = TargetChooser({"person": "people", "company": "firms"},
+                            lambda texts: np.array([space[t] for t in texts], dtype=np.float32))
+    assert chooser.choose("consulting firms with 50-500 staff") == "company"
+
+    class Fast:
+        name = "fallback"
+
+        async def parse(self, q, target=None):
+            return QueryPlan(query=q, target=target or "person")
+
+    class Slow:
+        name = "llm"
+
+        async def parse(self, q, target=None):
+            await asyncio.sleep(1)
+
+    parser = SpeculativeParser(Fast(), Slow(), deadline_ms=10, choose_target=chooser.choose)
+    plan = asyncio.run(parser.parse("consulting firms with 50-500 staff"))
+    assert plan.target == "company" and any("missed" in n for n in plan.notes)
+    assert asyncio.run(parser.parse("consulting firms with 50-500 staff", "person")).target == "person"
+
+
+def test_speculative_pool_is_used_within_graph_candidates_only_when_it_covers_enough():
+    from peoplesearch.core.executor import Executor
+
+    pool = [TextHit("a", "a1", "", 1.0, {}), TextHit("b", "b1", "", 0.9, {}), TextHit("c", "c1", "", 0.8, {})]
+    assert Executor._from_pool(pool, None, 2) is pool
+    assert [h.entity_id for h in Executor._from_pool(pool, ["a", "c", "z"], 2)] == ["a", "c"]
+    assert Executor._from_pool(pool, ["a", "z"], 2) is None  # too few left: search the candidates instead

@@ -1,8 +1,9 @@
 """Graph model for people and companies on Neo4j: schema, bulk load, and constraint → Cypher compilation.
 
 Schema
-    (:Person {id, name, headline, title, company, seniority, function, location, location_norm, prior})
-    (:Company {key, name, name_norm, aliases, industry, industry_norm, categories, employees, founded_year,
+    (:Person {id, name, headline, title, company, seniority, function, location, location_norm,
+             total_months, prior})
+    (:Company {key, name, name_norm, aliases, industry, industry_norm, categories, tags, employees, founded_year,
                total_funding, revenue, is_public, location_norm, in_corpus, prior})
     (:School {key, name})
     (:Person)-[:WORKED_AT {title, title_norm, seniority, function, from_year, to_year, is_current, months}]->(:Company)
@@ -20,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
 
 from peoplesearch.core import trace
+from peoplesearch.core.catalog import FieldKind
 from peoplesearch.core.interfaces import GraphHit
 from peoplesearch.core.plan import Constraint, Op, Temporal
 from peoplesearch.core.results import Evidence
@@ -69,10 +71,17 @@ def _employer(c: Constraint, v: dict, P: _Params) -> str:
 
 
 def _industry(c: Constraint, v: dict, P: _Params) -> str:
+    if c.resolved:  # exact match on corpus tag values chosen by embedding nearest neighbour
+        return f"any(t IN {v['c']}.tags WHERE t IN {P(c.resolved)})"
     terms = P(_terms(c.value))
     node = v["c"]
     return (f"(any(t IN {terms} WHERE {node}.industry_norm CONTAINS (' ' + t)) "
             f"OR any(t IN {terms} WHERE any(k IN {node}.categories WHERE k CONTAINS t)))")
+
+
+def _is_tags(c: Constraint) -> bool:
+    spec = CATALOG.get(c.field)
+    return spec is not None and spec.kind is FieldKind.TAGS
 
 
 def _school(c: Constraint, v: dict, P: _Params) -> str:
@@ -144,6 +153,9 @@ CONDITIONS: dict[str, Callable[[Constraint, dict, _Params], str]] = {
     "founder_school": _staff,
     "degree": lambda c, v, P: _word_match(f"{v['e']}.degree_norm", c.value, P),
     "graduation_year": lambda c, v, P: _range(f"{v['e']}.to_year", c.value, P),
+    # Stored in months (the source data's unit); asked for in years.
+    "years_experience": lambda c, v, P: _range(f"{v['p']}.total_months",
+                                               [None if y is None else y * 12 for y in c.value], P),
     "location": lambda c, v, P: f"any(t IN {P(_terms(c.value))} WHERE {v['p']}.location_norm CONTAINS t)",
     "company_location": lambda c, v, P: f"any(t IN {P(_terms(c.value))} WHERE {v['c']}.location_norm CONTAINS t)",
 }
@@ -246,7 +258,8 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
 
     # Anchor the query on the most selective group (one naming specific entities), so Neo4j starts
     # from an index seek on those companies/schools instead of scanning every person.
-    groups.sort(key=lambda g: not any(c.resolved for c in g.constraints))
+    # (Resolved tag lists are not index seeks, so they don't anchor.)
+    groups.sort(key=lambda g: not any(c.resolved and not _is_tags(c) for c in g.constraints))
     counted = _counted(constraints)
     lines: list[str] = []
     carried: list[str] = []

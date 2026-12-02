@@ -69,8 +69,18 @@ class TextStore(Protocol):
     def prefetch(self, texts: Sequence[str]) -> None:
         """Start embedding upcoming query texts in the background, so later searches don't wait."""
 
+    def embed_queries(self, texts: Sequence[str]) -> np.ndarray:
+        """Query vectors for several texts in a single (cached) embedding call, one row per text."""
+
     def fetch(self, collection: str, ids: Sequence[str]) -> list[TextHit]:
         """The stored chunks of the given entities (unscored)."""
+
+
+class Scorer(Protocol):
+    """Scores how well each document answers a query (e.g. a cross-encoder reranker)."""
+
+    async def score(self, query: str, documents: list[str]) -> Scored | list[float]:
+        """One score per document, in input order; higher is better. Raises on failure."""
 
 
 @dataclass
@@ -80,13 +90,6 @@ class Scored:
     scores: list[float]
     cost_usd: float | None = None  # as reported by the provider; None if unknown
     cached: int = 0  # how many scores came from a cache rather than the provider
-
-
-class Scorer(Protocol):
-    """Scores how well each document answers a query (e.g. a cross-encoder reranker)."""
-
-    async def score(self, query: str, documents: list[str]) -> Scored | list[float]:
-        """One score per document, in input order; higher is better. Raises on failure."""
 
 
 class Embedder(Protocol):
@@ -110,7 +113,10 @@ class QueryParser(Protocol):
     name: str
 
     async def parse(self, query: str, target: str | None = None) -> QueryPlan:
-        """Turn a natural-language query into a plan. ``target`` forces the result entity type."""
+        """Turn a natural-language query into a plan. ``target`` forces the result entity type.
+
+        Parsers that can use context also accept ``hints=``: a note on values the data has (see
+        ``TagResolver.hints``)."""
 
 
 class Resolver(Protocol):

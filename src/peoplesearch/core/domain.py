@@ -12,6 +12,7 @@ from typing import Any, Callable, Sequence
 from .catalog import FieldCatalog
 from .interfaces import GraphStore, QueryParser, Resolver, TextStore
 from .plan import Constraint
+from .vocab import VocabIndex
 
 
 @dataclass(frozen=True)
@@ -36,7 +37,7 @@ class Domain:
     default_target: str
     graph: GraphStore
     text: TextStore
-    rule_parser: QueryParser
+    fallback_parser: QueryParser
     resolver: Resolver
     # Prompt material for the LLM parser: free-form guidance plus (query, plan-json) examples.
     llm_guidance: str = ""
@@ -48,6 +49,11 @@ class Domain:
     # Share of each entity type with a value for a field, keyed (entity, field) and measured on the
     # data. Lets the core explain results that strict filters on sparse fields leave out.
     field_coverage: dict[tuple[str, str], float] = field(default_factory=dict)
+    # Data-derived value statistics per field (closed-value counts, numeric percentiles) for the LLM prompt.
+    field_stats: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    # Value vocabularies for TAGS fields, by name (see core.vocab); resolution skips any that are missing.
+    vocabs: dict[str, VocabIndex] = field(default_factory=dict)
     # Plain-text card per entity id for the verifier (reranker) to read, given the target type.
     # Defaults to the graph store's own cards.
     cards: Callable[[str, Sequence[str]], dict[str, str]] | None = None

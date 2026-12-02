@@ -71,6 +71,15 @@ class Corpus:
     company_docs: list[dict] = field(default_factory=list)
 
 
+def company_tags(industry: str | None, categories: list[str]) -> list[str]:
+    """The folded industry followed by the folded categories, deduplicated, in order.
+
+    One flat label list per company: it is what the ``company_tags`` vocabulary is built from, and what
+    a resolved industry concept is matched against. ``categories`` must already be folded.
+    """
+    return list(dict.fromkeys(t for t in [fold(industry or ""), *categories] if t))
+
+
 def _company_from_record(c: dict) -> dict:
     revenue = None
     for src in (c.get("revenue_annual") or {}).values():
@@ -83,6 +92,7 @@ def _company_from_record(c: dict) -> dict:
     aliases = {norm_company(a) for a in (c.get("company_name_alias") or [])} | {norm_company(name)}
     if c.get("website_domain"):
         aliases.add(norm_company(c["website_domain"].split(".")[0]))
+    categories = [fold(k) for k in (c.get("categories_and_keywords") or [])][:40]
     return {
         "key": str(c["company_id"]),
         "name": name,
@@ -90,7 +100,8 @@ def _company_from_record(c: dict) -> dict:
         "aliases": sorted(a for a in aliases if a),
         "industry": c.get("industry"),
         "industry_norm": padded(c.get("industry") or ""),
-        "categories": [fold(k) for k in (c.get("categories_and_keywords") or [])][:40],
+        "categories": categories,
+        "tags": company_tags(c.get("industry"), categories),
         "size_range": c.get("size_range"),
         "employees": _int(c.get("employees_count")),
         "type": c.get("type"),
@@ -109,7 +120,7 @@ def _company_from_record(c: dict) -> dict:
 
 def _stub_from_position(key: str, e: dict) -> dict:
     name = e.get("company_name") or ""
-    cats = e.get("company_categories_and_keywords") or []
+    categories = [fold(k) for k in (e.get("company_categories_and_keywords") or []) if isinstance(k, str)][:40]
     return {
         "key": key,
         "name": name,
@@ -117,7 +128,8 @@ def _stub_from_position(key: str, e: dict) -> dict:
         "aliases": [norm_company(name)] if norm_company(name) else [],
         "industry": e.get("company_industry"),
         "industry_norm": padded(e.get("company_industry") or ""),
-        "categories": [fold(k) for k in cats if isinstance(k, str)][:40],
+        "categories": categories,
+        "tags": company_tags(e.get("company_industry"), categories),
         "size_range": e.get("company_size_range"),
         "employees": _int(e.get("company_employees_count")),
         "type": e.get("company_type"),

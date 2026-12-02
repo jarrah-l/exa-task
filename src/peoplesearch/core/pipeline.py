@@ -6,6 +6,7 @@ answer-synthesis (RAG) stage needs: it can consume a response and cite the evide
 
 from __future__ import annotations
 
+import asyncio
 import time
 from contextlib import nullcontext
 from dataclasses import replace
@@ -19,9 +20,11 @@ from .backends import Backends
 from .domain import Domain
 from .executor import Executor
 from .interfaces import QueryParser, Scorer
+from .resolution import TagResolver
 from .results import RerankInfo, SearchResponse
 from .routing import route
-from .verify import Verifier, VerifyOptions
+from .synonyms import Synonyms
+from .verify import RerankOverrides, Verifier, needs_verification
 
 # Below this share of entities having a value, a strict filter on the field gets an explanatory note.
 SPARSE_FIELD = 0.9
@@ -29,70 +32,116 @@ SPARSE_FIELD = 0.9
 
 class SearchPipeline:
     def __init__(self, domain: Domain, parser: QueryParser, executor: Executor, backends: Backends = Backends(),
-                 scorer_for: Callable[[str], Scorer] | None = None, verify: VerifyOptions = VerifyOptions(),
-                 total_deadline_ms: float = 900):
+                 tags: TagResolver | None = None, verifier: Verifier | None = None,
+                 verify_default: bool = False, total_deadline_ms: float = 1000, hints_default: bool = False,
+                 synonyms: Synonyms | None = None, vector_from_query: bool = False,
+                 speculative: bool = False, scorer_for: Callable[[str], Scorer] | None = None):
         self.domain = domain
         self.parser = parser
         self.executor = executor
+        self.tags = tags  # resolves TAGS constraints against corpus vocabularies
         self.backends = backends  # default for requests that don't choose their own
-        self.scorer_for = scorer_for  # rerank model name -> scorer; None when no reranker is configured
-        self.verify = verify  # default for requests that don't choose their own
+        self.verifier = verifier
+        # Rerank model name -> scorer, so a request can choose another model than the verifier's own.
+        self.scorer_for = scorer_for
+        self.verify_default = verify_default  # whether requests that don't choose verify
         self.total_deadline_ms = total_deadline_ms  # request budget the verifier must fit in
+        self.hints_default = hints_default  # whether the parser is shown matching vocabulary values
+        # Latency switch: the vector half of text search embeds the raw query, which is prefetched while
+        # the LLM parses, instead of the plan's text query, which can only be embedded after it.
+        self.vector_from_query = vector_from_query
+        # Latency switch: text search on the raw query (per possible target) starts with the request and
+        # runs while the LLM parses; retrieval uses it unless the plan scopes text search further.
+        self.speculative = speculative
+        self.synonyms = synonyms or Synonyms()  # equivalent names supplied as data (renames, nicknames)
 
     async def search(
         self, query: str, k: int = 25, target: str | None = None, backends: Backends | None = None,
-        debug: bool = False, verify: VerifyOptions | None = None, deadline_ms: float | None = None,
+        debug: bool = False, verify: bool | None = None, hints: bool | None = None,
+        rerank: RerankOverrides | None = None, deadline_ms: float | None = None,
     ) -> SearchResponse:
-        """Run a search. ``debug=True`` also returns a trace of every intermediate step; ``verify`` overrides
-        whether and how the verifier rescores the top candidates, ``deadline_ms`` the request's budget."""
+        """Run a search. ``debug=True`` also returns a trace of every intermediate step; ``verify``
+        overrides whether the verifier rescores the top candidates, ``hints`` whether the parser is shown
+        vocabulary values that contain words of the query. ``rerank`` changes the verifier's model, depth,
+        weight or card length for this request (and turns it on unless ``verify`` is False);
+        ``deadline_ms`` replaces the request's latency budget."""
         with trace.tracing() if debug else nullcontext() as collected:
-            response = await self._search(query, k, target, backends or self.backends, verify or self.verify,
+            response = await self._search(query, k, target, backends or self.backends, verify, hints, rerank,
                                           deadline_ms or self.total_deadline_ms)
         if collected is not None:
             response.trace = collected.events
         return response
 
-    def with_overrides(self, **changes) -> VerifyOptions:
-        """The default verify options with the given (non-None) fields replaced, for a single request."""
-        return replace(self.verify, **{k: v for k, v in changes.items() if v is not None})
-
-    async def _search(self, query: str, k: int, target: str | None, backends: Backends, verify: VerifyOptions,
+    async def _search(self, query: str, k: int, target: str | None, backends: Backends,
+                      verify: bool | None, hints: bool | None, rerank: RerankOverrides | None,
                       deadline_ms: float) -> SearchResponse:
         t0 = time.perf_counter()
-        plan = await self.parser.parse(query, target)
+        use_verifier = (self.verify_default or rerank is not None) if verify is None else verify
+        verifier = self._verifier_for(rerank) if use_verifier else None
+        depth = max(k, verifier.depth if verifier else 0)
+        speculation = None
+        if self.speculative and backends.text_mode is not None:
+            targets = [target] if target else list(self.domain.entities)
+            speculation = asyncio.ensure_future(
+                run_in_threadpool(self.executor.speculate, query, targets, depth, backends.text_mode))
+        use_hints = self.hints_default if hints is None else hints
+        note = self.tags.hints(query, target) if use_hints and self.tags else None
+        plan = await (self.parser.parse(query, target, hints=note) if note else self.parser.parse(query, target))
         t_parse = time.perf_counter()
-        plan = self.domain.resolver.resolve(plan)
+        # Start embedding the plan's text query now, so it overlaps tag resolution (its own embedding
+        # call) instead of following it: on a cold cache they were two serial ~400 ms calls.
+        prefetch = None if self.vector_from_query else getattr(self.domain.text, "prefetch", None)
+        text_query = route(plan, self.domain.catalog, backends).text_query if prefetch else None
+        if text_query:
+            prefetch([text_query])
+        plan = self.domain.resolver.resolve(self.synonyms.expand(plan))
+        if self.tags:
+            plan = await run_in_threadpool(self.tags.resolve, plan)
+        t_resolve = time.perf_counter()
         trace.record("resolve", plan=plan.model_dump(mode="json"))
         ex = route(plan, self.domain.catalog, backends)
+        if self.vector_from_query and ex.text_query:
+            ex.vector_text = query
         ex.notes.extend(self._coverage_notes(plan))
         trace.record("route", route=ex.route, execution_plan=ex.to_dict())
         notes: list[str] = []
-        if verify.enabled and self.scorer_for is None:
-            notes.append("verifier skipped: no reranker configured")
-            verify = replace(verify, enabled=False)
-        if verify.enabled and any(c.aggregate for c in plan.constraints):
+        if use_verifier and verifier is None:
+            notes.append("verifier skipped: not configured")
+            use_verifier = False
+        if use_verifier and any(c.aggregate for c in plan.constraints):
             # The query asked for an order by a count ("most ..."); relevance must not override it.
-            verify = replace(verify, enabled=False)
+            use_verifier = False
+        # An explicit rerank request is honoured even for exact-lookup queries the default rule skips.
+        if use_verifier and rerank is None and not needs_verification(ex, self.domain.catalog):
+            use_verifier = False
+        depth = verifier.depth if use_verifier else 0
         # Store clients are synchronous; keep them off the event loop.
         if plan.limit:  # "top 5 ...": the query's own count wins over a larger default k
             k = min(k, plan.limit)
-        retrieval = await run_in_threadpool(self.executor.retrieve, ex, k, verify.depth if verify.enabled else 0)
-        rerank = None
-        if verify.enabled and retrieval.fused:
-            verifier = Verifier(self.scorer_for(verify.model), verify.depth, verify.weight, max_chars=verify.max_chars)
+        pool = None
+        if speculation is not None:
+            try:
+                pool = (await speculation).get(ex.target)
+            except Exception as e:  # noqa: BLE001 - speculation is an optimisation; search without it
+                notes.append(f"speculative text search failed: {type(e).__name__}")
+        retrieve = partial(self.executor.retrieve, pool=pool) if pool is not None else self.executor.retrieve
+        retrieval = await run_in_threadpool(retrieve, ex, k, depth)
+        info = None
+        if use_verifier and retrieval.fused:
             remaining_ms = deadline_ms - (time.perf_counter() - t0) * 1000
             load_cards = partial(run_in_threadpool, self.domain.render_cards, ex.target)
             verified = await verifier.rerank(query, retrieval.fused, load_cards, remaining_ms)
             retrieval.fused = verified.fused
             notes.extend(verified.notes)
-            rerank = RerankInfo(model=verify.model, depth=verify.depth, weight=verify.weight, docs=verified.docs,
-                                cached_docs=verified.cached_docs, ms=verified.ms, cost_usd=verified.cost_usd,
-                                fallback=verified.fallback)
+            info = RerankInfo(model=verifier.model, depth=verifier.depth, weight=verifier.weight, docs=verified.docs,
+                              cached_docs=verified.cached_docs, ms=verified.ms, cost_usd=verified.cost_usd,
+                              fallback=verified.fallback)
         out = await run_in_threadpool(self.executor.finish, ex, retrieval, k)
         timings = {
             "parse": round((t_parse - t0) * 1000, 1),
+            "resolve": round((t_resolve - t_parse) * 1000, 1),
             **out.timings_ms,
-            **({"verify": rerank.ms} if rerank else {}),
+            **({"verify": info.ms} if info else {}),
             "total": round((time.perf_counter() - t0) * 1000, 1),
         }
         return SearchResponse(
@@ -103,8 +152,23 @@ class SearchPipeline:
             results=out.results,
             notes=plan.notes + out.notes + notes,
             timings_ms=timings,
-            rerank=rerank,
+            rerank=info,
         )
+
+    def _verifier_for(self, rerank: RerankOverrides | None) -> Verifier | None:
+        """The server's verifier, or a copy with this request's overrides (another model needs ``scorer_for``)."""
+        base = self.verifier
+        if rerank is None or base is None:
+            return base
+        scorer = base.scorer
+        if rerank.model and rerank.model != base.model:
+            if self.scorer_for is None:
+                return None
+            scorer = self.scorer_for(rerank.model)
+        return Verifier(scorer, rerank.depth or base.depth,
+                        base.weight if rerank.weight is None else rerank.weight,
+                        base.margin_ms, base.min_budget_ms, model=rerank.model or base.model,
+                        max_chars=rerank.max_chars or base.max_chars)
 
     def _coverage_notes(self, plan) -> list[str]:
         notes = []
