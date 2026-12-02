@@ -5,6 +5,7 @@ Hard constraints are strict: if nothing satisfies them the result is empty, with
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 
@@ -17,6 +18,8 @@ from .ranking import Fused, RankWeights, fuse
 from .results import Evidence, Result
 from .routing import ExecutionPlan
 from .text import make_snippet
+
+log = logging.getLogger(__name__)
 
 # How many text hits (chunks) to pull before grouping by entity. Chunks are per related record,
 # so we over-fetch relative to k to still have k distinct entities after grouping.
@@ -104,7 +107,16 @@ class Executor:
         graph_filters = any(c.required for c in graph_constraints)
         if graph_constraints:
             with timer("graph"):
-                graph_hits = self.domain.graph.find(ex.target, graph_constraints, self.max_graph_candidates)
+                try:
+                    graph_hits = self.domain.graph.find(ex.target, graph_constraints, self.max_graph_candidates)
+                except Exception as e:  # noqa: BLE001 - a down graph store must not take search down with it
+                    log.warning("graph search failed: %r", e)
+                    notes.append(f"graph search unavailable ({type(e).__name__}); results ignore the filters "
+                                 f"and come from text search alone")
+                    graph_constraints, graph_filters = [], False
+                    if not ex.text_query:
+                        ex.text_query = ex.vector_text or None
+        if graph_hits is not None:
             trace.record("graph", constraints=[c.model_dump(mode="json") for c in graph_constraints],
                          filters=any(c.required for c in graph_constraints), total=len(graph_hits),
                          lists={"graph": [_graph_hit(g) for g in graph_hits[:TRACE_DEPTH]]})

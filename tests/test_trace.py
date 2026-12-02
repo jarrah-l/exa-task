@@ -113,3 +113,40 @@ def test_warm_up_loads_vocabularies_and_runs_a_search(pipeline):
     pipeline.domain.vocabs = {"tags": Vocab()}
     asyncio.run(pipeline.warm_up())
     assert Vocab.loaded
+
+
+def test_a_down_graph_degrades_to_text_search(pipeline):
+    from peoplesearch.core.plan import Constraint, Op, QueryPlan
+
+    class Down:
+        def find(self, *a, **k):
+            raise ConnectionError("graph down")
+
+        def describe(self, target, ids):
+            return {}
+
+    class Planned:
+        name = "llm"
+
+        async def parse(self, query, target=None):
+            return QueryPlan(query=query, target=PERSON, parser="llm", constraints=[
+                Constraint(field="employer", op=Op.IN, value=["Google"], resolved=["1"])])
+
+    domain = pipeline.domain
+    down = SearchPipeline(type(domain)(**{**domain.__dict__, "graph": Down()}),
+                          SpeculativeParser(RawQueryParser(PERSON), Planned(), deadline_ms=500),
+                          Executor(type(domain)(**{**domain.__dict__, "graph": Down()})))
+    resp = asyncio.run(down.search("backend engineers at google", k=5))
+    assert resp.results and any("graph search unavailable" in n for n in resp.notes)
+
+
+def test_record_endpoint_returns_every_indexed_chunk(pipeline):
+    from fastapi.testclient import TestClient
+
+    from peoplesearch.api import app as api
+
+    api.state.update(pipeline=pipeline, settings=type("S", (), {"default_k": 5})())
+    client = TestClient(api.app)  # no lifespan: state is prepared above
+    rec = client.get("/record?type=person&id=p3").json()
+    assert rec["chunks"] and "distributed systems" in rec["chunks"][0]["text"]
+    assert client.get("/record?type=nope&id=p3").status_code == 404

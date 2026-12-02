@@ -412,6 +412,7 @@ function results(r) {
       <div class="rank">${i + 1}</div>
       <div><div class="name">${esc(d.name || x.id)}</div><div class="muted">${sub.map(esc).join(" · ")}</div>
         <ul>${x.evidence.map((e) => `<li><span class="tag ${e.kind}">${e.kind}</span>${e.field ? `<span class="muted mono">${esc(e.field)}</span> ` : ""}${e.source ? `<span class="muted">[${esc(e.source)}]</span> ` : ""}${esc(e.text)}</li>`).join("")}</ul>
+        <details class="record" data-type="${esc(x.type)}" data-id="${esc(x.id)}"><summary>full record</summary><div class="muted">loading…</div></details>
         ${extra.length ? `<details><summary>more fields</summary><pre>${esc(JSON.stringify(Object.fromEntries(extra), null, 2))}</pre></details>` : ""}
       </div>
       <div class="side"><div class="mono muted">${esc(x.id)}</div><div><b>${fmt(x.score, 5)}</b></div>
@@ -441,6 +442,25 @@ function wireHighlight() {
 }
 
 if (readUrl()) run();
+
+// Full record: fetched when a result's "full record" is first opened.
+document.addEventListener("toggle", async (ev) => {
+  const el = ev.target;
+  if (!(el instanceof HTMLDetailsElement) || !el.classList.contains("record") || !el.open || el.dataset.loaded) return;
+  el.dataset.loaded = "1";
+  const box = el.querySelector("div");
+  try {
+    const r = await fetch(`/record?type=${encodeURIComponent(el.dataset.type)}&id=${encodeURIComponent(el.dataset.id)}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const rec = await r.json();
+    box.className = "";
+    box.innerHTML = rec.chunks.length
+      ? `<ul>${rec.chunks.map((c) => `<li>${c.kind ? `<span class="tag text">${esc(c.kind)}</span> ` : ""}${c.is_current ? `<span class="muted">[current]</span> ` : ""}${esc(c.text)}</li>`).join("")}</ul>`
+      : `<p class="empty">Nothing indexed for this record.</p>`;
+  } catch (e) {
+    box.textContent = `could not load: ${e.message}`;
+  }
+}, true);
 </script>
 </body>
 </html>
