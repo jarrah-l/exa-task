@@ -78,7 +78,7 @@ def make_verifier(settings: Settings, scorer_for) -> Verifier | None:
     if scorer_for is None:
         return None
     return Verifier(scorer_for(settings.verify_model), settings.verify_depth, settings.verify_weight,
-                    model=settings.verify_model)
+                    model=settings.verify_model, max_chars=settings.verify_max_chars)
 
 
 def make_value_embedder(settings: Settings):

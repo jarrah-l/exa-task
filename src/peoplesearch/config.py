@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     # Cards also carry up to 400 characters of profile summary / company description: more for the
     # reranker to judge, but longer documents, so slower. Off until the sweep shows it pays for itself.
     verify_rich_cards: bool = False
+    # Cut each card to this many characters before reranking (fewer tokens, ~30 ms faster at depth 30); None = whole card.
+    verify_max_chars: int | None = None
     # Whole-request latency budget; the verifier gets what parsing and retrieval left over.
     # 1000 so the verifier fits on most cold queries (target: uncached p90 under 1 s with reranking).
     total_deadline_ms: int = 1000
