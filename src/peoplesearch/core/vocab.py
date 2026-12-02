@@ -68,9 +68,7 @@ class VocabIndex:
                 return
             try:
                 rows = json.loads(self._values_file.read_text())
-                # Memory-mapped: a large vocabulary is hundreds of MB, and mapped pages are reclaimable
-                # page cache shared across processes instead of private heap.
-                vectors = np.load(self._vectors_file, mmap_mode="r").astype(np.float32, copy=False)
+                vectors = np.load(self._vectors_file).astype(np.float32, copy=False)
                 if vectors.ndim != 2 or len(rows) != len(vectors):
                     raise ValueError(f"{len(rows)} values but vectors of shape {vectors.shape}")
                 self._values = [r["value"] for r in rows]
@@ -130,13 +128,6 @@ class VocabIndex:
         top = np.argpartition(-sims, min(limit, len(sims)) - 1)[:limit]
         top = top[np.argsort(-sims[top], kind="stable")]
         return [(self._values[i], float(sims[i]), self._counts[i]) for i in top]
-
-    def share(self, value: str) -> float | None:
-        """Fraction of the carrying records that carry ``value``; None without carrier data."""
-        i = self._by_value.get(value.lower()) if self.available else None
-        if i is None or not self._carriers:
-            return None
-        return len(self._carried_by[i]) / len(self._carriers)
 
     def siblings(self, values: list[str], min_share: float, limit: int) -> list[str]:
         """Values most of whose carriers already carry one of ``values``: narrower or sibling labels

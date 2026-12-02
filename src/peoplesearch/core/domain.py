@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
 
 from .catalog import FieldCatalog
-from .interfaces import GraphStore, QueryParser, Resolver, TextStore
+from .interfaces import GraphStore, Resolver, TextStore
 from .plan import Constraint
 from .vocab import VocabIndex
 

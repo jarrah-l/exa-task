@@ -47,7 +47,7 @@ sys.path.insert(0, str(EVALS))
 sys.path.insert(0, str(HERE))
 
 from corpus import company_card, load_companies, load_people, person_card  # noqa: E402
-from llm import BudgetExceeded, OpenRouter  # noqa: E402
+from llm import OpenRouter  # noqa: E402
 from searchers import _Bm25Index  # noqa: E402
 
 import prompts  # noqa: E402

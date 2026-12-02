@@ -10,7 +10,6 @@ import asyncio
 import logging
 import time
 from contextlib import nullcontext
-from dataclasses import replace
 from functools import partial
 from typing import Callable
 
@@ -41,9 +40,8 @@ class SearchPipeline:
     def __init__(self, domain: Domain, parser: QueryParser, executor: Executor, backends: Backends = Backends(),
                  tags: TagResolver | None = None, verifier: Verifier | None = None,
                  verify_default: bool = False, total_deadline_ms: float = 1000, hints_default: bool = False,
-                 synonyms: Synonyms | None = None, vector_from_query: bool = False,
-                 speculative: bool = False, scorer_for: Callable[[str], Scorer] | None = None,
-                 concept_text_mode: str | None = None, verify_min_ms: float = 0.0):
+                 synonyms: Synonyms | None = None, speculative: bool = False,
+                 scorer_for: Callable[[str], Scorer] | None = None, concept_text_mode: str | None = None):
         self.domain = domain
         self.parser = parser
         self.executor = executor
@@ -54,11 +52,7 @@ class SearchPipeline:
         self.scorer_for = scorer_for
         self.verify_default = verify_default  # whether requests that don't choose verify
         self.total_deadline_ms = total_deadline_ms  # request budget the verifier must fit in
-        self.verify_min_ms = verify_min_ms  # time the verifier always gets, even past that budget
         self.hints_default = hints_default  # whether the parser is shown matching vocabulary values
-        # Latency switch: the vector half of text search embeds the raw query, which is prefetched while
-        # the LLM parses, instead of the plan's text query, which can only be embedded after it.
-        self.vector_from_query = vector_from_query
         # Experiment: text search mode for text queries made only of parser-normalised concepts. Keyword
         # matching on a concept stems "developer" into "Business Development"; meaning should decide.
         self.concept_text_mode = concept_text_mode
@@ -111,18 +105,14 @@ class SearchPipeline:
         note = self.tags.hints(query, target) if use_hints and self.tags else None
         plan = await (self.parser.parse(query, target, hints=note) if note else self.parser.parse(query, target))
         t_parse = time.perf_counter()
-        # Start embedding the plan's text query now, so it overlaps tag resolution (its own embedding
-        # call) instead of following it: on a cold cache they were two serial ~400 ms calls.
-        prefetch = None if self.vector_from_query else getattr(self.domain.text, "prefetch", None)
-        text_query = route(plan, self.domain.catalog, backends).text_query if prefetch else None
-        if text_query:
-            prefetch([text_query])
         nested_ms: list[float] = []
         plan = await self._resolve(plan, backends, nested_ms)
         t_resolve = time.perf_counter()
         trace.record("resolve", plan=plan.model_dump(mode="json"))
         ex = route(plan, self.domain.catalog, backends)
-        if self.vector_from_query and ex.text_query:
+        if ex.text_query:
+            # The vector half embeds the raw query, which was prefetched while the LLM parsed, instead of
+            # the plan's text query, which could only be embedded after it.
             ex.vector_text = query
         if self.concept_text_mode and ex.text_query and not ex.text_is_free and ex.text_mode == "hybrid":
             ex.text_mode = self.concept_text_mode
@@ -152,9 +142,7 @@ class SearchPipeline:
         retrieval = await run_in_threadpool(retrieve, ex, k, depth)
         info = None
         if use_verifier and retrieval.fused:
-            # The verifier gets what is left of the budget, but never less than verify_min_ms: a skipped
-            # verifier ships the unchecked fused order, which costs more than a slightly late answer.
-            remaining_ms = max(deadline_ms - (time.perf_counter() - t0) * 1000, self.verify_min_ms)
+            remaining_ms = deadline_ms - (time.perf_counter() - t0) * 1000  # the verifier gets what is left
             load_cards = partial(run_in_threadpool, self.domain.render_cards, ex.target)
             verified = await verifier.rerank(query, retrieval.fused, load_cards, remaining_ms)
             retrieval.fused = verified.fused
