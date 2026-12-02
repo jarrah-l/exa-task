@@ -6,13 +6,12 @@ from peoplesearch.core.parsing import render_prompt, validate_plan
 from peoplesearch.core.plan import Aggregate, Constraint, Op
 from peoplesearch.core.ranking import fuse
 from peoplesearch.domain.people.catalog import CATALOG, ENTITIES
-from peoplesearch.domain.people.gazetteer import Gazetteer
 from peoplesearch.domain.people.graph import compile_company_query
 from peoplesearch.domain.people import PROMPT
 
 
 def _domain() -> Domain:
-    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, fallback_parser=None, resolver=None,
+    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, resolver=None,
                   llm_guidance=PROMPT.guidance, llm_examples=PROMPT.examples, llm_kind_notes=PROMPT.kind_notes)
 
 

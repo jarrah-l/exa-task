@@ -65,10 +65,6 @@ class Executor:
         self.max_graph_candidates = max_graph_candidates
         self.weights = weights
 
-    def run(self, ex: ExecutionPlan, k: int) -> ExecutionResult:
-        """Retrieve and finish in one go (no verification)."""
-        return self.finish(ex, self.retrieve(ex, k), k)
-
     def speculate(self, query: str, targets: list[str], depth: int, mode: str | None = "hybrid") -> dict[str, list[TextHit]]:
         """Text search on the raw query for each possible target, run while the parser is still working.
 

@@ -2,8 +2,8 @@
 
 A plan is a list of typed ``Constraint``s plus an optional free-text residual. It is deliberately
 backend-neutral: a constraint names a *field* from the domain's ``FieldCatalog``, and the catalog,
-not the parser, decides which system can evaluate that field. That keeps parsers (rules or LLM)
-ignorant of storage, and lets the router stay generic.
+not the parser, decides which system can evaluate that field. That keeps the parser ignorant of
+storage, and lets the router stay generic.
 """
 
 from __future__ import annotations

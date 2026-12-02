@@ -6,12 +6,6 @@ Query understanding no longer uses any of it: the LLM parser reads values from t
 from __future__ import annotations
 
 
-# Seniority levels, in the source data's own vocabulary (``management_level``), most senior first.
-SENIORITY_LEVELS = (
-    "C-Level", "President/Vice President", "Vice President", "Founder", "Owner", "Partner", "Head", "Director",
-    "Manager", "Senior", "Specialist", "Intern",
-)
-
 # Title words -> the seniority level used when a source record has no ``management_level``
 # (see normalize.seniority_from_title; checked in this order, most senior first).
 TITLE_SENIORITY: dict[str, str] = {

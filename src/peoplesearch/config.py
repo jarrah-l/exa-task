@@ -14,6 +14,11 @@ class Settings(BaseSettings):
     # --- data & storage ---------------------------------------------------
     data_dir: Path = Path("data")  # raw corpus files (people*.jsonl, companies*.jsonl)
     index_dir: Path = Path("var/lancedb")  # LanceDB lives on local disk; it is embedded, not a server
+    # LanceDB caches index pages (vector partitions, full-text posting lists, scalar index pages) in
+    # process memory. Its own defaults are several GB, so on a large index RSS climbs query after query
+    # until the container is killed. Bounded here; a larger cache only saves disk reads.
+    lance_index_cache_mb: int = 256
+    lance_metadata_cache_mb: int = 64
     # Persistent cache of API results (query embeddings, LLM plans), so reruns never pay twice.
     api_cache_path: Path = Path("var/api_cache.sqlite")
     # Optional groups of equivalent names, e.g. [["Facebook", "Meta"]] (see core/synonyms.py).
@@ -41,13 +46,14 @@ class Settings(BaseSettings):
     llm_api_key: str | None = None
     # The key is read from this file when llm_api_key is unset, so it never has to live in env/config.
     llm_api_key_file: Path | None = Path("/Users/work_trial/query_router/open_router_key")
-    # How long the pipeline waits for the LLM plan before falling back to the rule-based plan.
+    # How long the pipeline waits for the LLM plan before searching the whole query as text instead.
     llm_deadline_ms: int = 650
 
     # --- verification: a cross-encoder rescoring the fused top candidates against the query ---
     # On by default: in the ablation (122 industry/role queries) it lifted P@10 from 0.42 to 0.53 (main: 0.47) at a p95 of
     # ~530 ms. Requests can override with ?verify=.
     verify_enabled: bool = True
+    # rerank-2.5 measured against a matched base gave no gain (P@min 0.516 vs 0.524) and slower reranks.
     verify_model: str = "mongodb/rerank-3-lite"
     verify_depth: int = 30  # fused candidates rescored; 30 beat 50 cold (held-out P@10 0.499 vs 0.482)
     verify_weight: float = 0.5  # share of the blended score taken from the verifier
@@ -63,6 +69,10 @@ class Settings(BaseSettings):
     # --- search -----------------------------------------------------------
     default_k: int = 25
     max_graph_candidates: int = 2000
+    # Replay up to this many cached LLM plans against the graph before serving, so first queries skip cold
+    # planning; bounded by graph_warmup_s.
+    graph_warmup_plans: int = 200
+    graph_warmup_s: float = 15.0
     # TAGS fields (company industry/categories): a phrase matches vocabulary values at cosine >= tag_tau,
     # at most tag_limit values per field.
     tag_tau: float = 0.7  # tuned on the train split (0.6 -> 0.7: +0.04-0.05 P@10), held on held-out
@@ -70,17 +80,13 @@ class Settings(BaseSettings):
     # Also admit tags most of whose companies the matched tags already cover (siblings learned from
     # co-occurrence; needs INGEST_VERSION >= 6). Held-out P@10 0.508 -> 0.538, R@20 0.300 -> 0.327.
     tag_sibling_share: float | None = 0.5
-    # Experiment, off: drop similarity-only matches carried by more than this share of companies
-    # (helped on train, not on held-out).
-    tag_max_share: float | None = None
     # Fusion bonus per satisfied soft constraint, in RRF units (core.ranking.RankWeights.soft_match).
     soft_match_weight: float = 0.5
-    # Latency: embed the raw query (started while the LLM parses) for vector search, not the plan's text.
-    # On by default: cold, it cut total p50/p90 from 888/998 to 783/971 ms and let the verifier run on
-    # 112 of 122 queries instead of 74, raising held-out P@10 from 0.495 to 0.514.
-    vector_from_query: bool = True
     # Latency: run text search on the raw query while the LLM parses, and reuse it when the plan allows.
     speculative_text: bool = False
+    # Experiment, off: text search mode ("vector") when the text query is made only of constraint values
+    # the parser normalised into concepts, so stemmed keywords can't match "developer" to "Development".
+    concept_text_mode: str | None = None
     # Show the LLM parser the vocabulary values that contain words of the query, so it can answer with
     # real values (resolved from stored vectors, no embedding call). Requests can override with ?hints=.
     vocab_hints: bool = False

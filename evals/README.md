@@ -49,7 +49,7 @@ The labelling should never be dumber than the search engine, so string rules onl
 
 The pipeline doesn't use any embedding model.
 
-Every LLM answer is cached in `qrels/`, so an interrupted run resumes where it stopped. `pilot.py` compares screener models against the strong judge on about 18 queries before a full run, and projects the cost.
+Every LLM answer is cached in `qrels/`, so an interrupted run resumes where it stopped.
 
 Most sample queries are probably out of corpus (other cities, revenue or enforcement criteria the data doesn't hold). With closed-world grading, many of them will end up with zero relevant results. That is a real finding, not a bug.
 
@@ -76,8 +76,7 @@ python prepare_samples.py --entity-type company --inputs $Q/queries_companies.js
 python run_eval.py --sets sets/*.jsonl --endpoint http://localhost:8000/search --name pipeline-v1
 python run_eval.py --sets sets/*.jsonl --bm25 $D/people_sf_5k.jsonl $D/companies_sf_5k.jsonl --name bm25
 
-# 3. label every query that needs LLM truth (pilot first; both cap spend with --max-usd)
-python pilot.py --people $D/people_sf_5k.jsonl --companies $D/companies_sf_5k.jsonl --key-file ~/query_router/open_router_key
+# 3. label every query that needs LLM truth (--max-usd caps spend)
 python label.py --sets sets/synthetic.jsonl sets/sample_people.jsonl sets/sample_companies.jsonl \
     --people $D/people_sf_5k.jsonl --companies $D/companies_sf_5k.jsonl --key-file ~/query_router/open_router_key --max-usd 100
 ```

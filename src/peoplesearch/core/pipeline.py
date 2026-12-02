@@ -7,9 +7,9 @@ answer-synthesis (RAG) stage needs: it can consume a response and cite the evide
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from contextlib import nullcontext
-from dataclasses import replace
 from functools import partial
 from typing import Callable
 
@@ -27,6 +27,8 @@ from .routing import route
 from .synonyms import Synonyms
 from .verify import RerankOverrides, Verifier, needs_verification
 
+log = logging.getLogger(__name__)
+
 # Below this share of entities having a value, a strict filter on the field gets an explanatory note.
 SPARSE_FIELD = 0.9
 # Most ids a nested plan passes up when it has a text part: semantic matches past this depth are mostly
@@ -38,8 +40,8 @@ class SearchPipeline:
     def __init__(self, domain: Domain, parser: QueryParser, executor: Executor, backends: Backends = Backends(),
                  tags: TagResolver | None = None, verifier: Verifier | None = None,
                  verify_default: bool = False, total_deadline_ms: float = 1000, hints_default: bool = False,
-                 synonyms: Synonyms | None = None, vector_from_query: bool = False,
-                 speculative: bool = False, scorer_for: Callable[[str], Scorer] | None = None):
+                 synonyms: Synonyms | None = None, speculative: bool = False,
+                 scorer_for: Callable[[str], Scorer] | None = None, concept_text_mode: str | None = None):
         self.domain = domain
         self.parser = parser
         self.executor = executor
@@ -51,13 +53,24 @@ class SearchPipeline:
         self.verify_default = verify_default  # whether requests that don't choose verify
         self.total_deadline_ms = total_deadline_ms  # request budget the verifier must fit in
         self.hints_default = hints_default  # whether the parser is shown matching vocabulary values
-        # Latency switch: the vector half of text search embeds the raw query, which is prefetched while
-        # the LLM parses, instead of the plan's text query, which can only be embedded after it.
-        self.vector_from_query = vector_from_query
+        # Experiment: text search mode for text queries made only of parser-normalised concepts. Keyword
+        # matching on a concept stems "developer" into "Business Development"; meaning should decide.
+        self.concept_text_mode = concept_text_mode
         # Latency switch: text search on the raw query (per possible target) starts with the request and
         # runs while the LLM parses; retrieval uses it unless the plan scopes text search further.
         self.speculative = speculative
         self.synonyms = synonyms or Synonyms()  # equivalent names supplied as data (renames, nicknames)
+
+    async def warm_up(self) -> None:
+        """Pay the one-off costs before the first user query does: loading the value vocabularies
+        (hundreds of MB of vectors), and opening the store and API connections with a real search."""
+        for vocab in self.domain.vocabs.values():
+            await run_in_threadpool(lambda v=vocab: v.available)
+        try:
+            for target in self.domain.entities:
+                await self.search("warm up", k=1, target=target, verify=False)
+        except Exception as e:  # noqa: BLE001 - a failed warm-up only means a slower first query
+            log.warning("warm-up search failed: %s", e)
 
     async def search(
         self, query: str, k: int = 25, target: str | None = None, backends: Backends | None = None,
@@ -92,19 +105,17 @@ class SearchPipeline:
         note = self.tags.hints(query, target) if use_hints and self.tags else None
         plan = await (self.parser.parse(query, target, hints=note) if note else self.parser.parse(query, target))
         t_parse = time.perf_counter()
-        # Start embedding the plan's text query now, so it overlaps tag resolution (its own embedding
-        # call) instead of following it: on a cold cache they were two serial ~400 ms calls.
-        prefetch = None if self.vector_from_query else getattr(self.domain.text, "prefetch", None)
-        text_query = route(plan, self.domain.catalog, backends).text_query if prefetch else None
-        if text_query:
-            prefetch([text_query])
         nested_ms: list[float] = []
         plan = await self._resolve(plan, backends, nested_ms)
         t_resolve = time.perf_counter()
         trace.record("resolve", plan=plan.model_dump(mode="json"))
         ex = route(plan, self.domain.catalog, backends)
-        if self.vector_from_query and ex.text_query:
+        if ex.text_query:
+            # The vector half embeds the raw query, which was prefetched while the LLM parsed, instead of
+            # the plan's text query, which could only be embedded after it.
             ex.vector_text = query
+        if self.concept_text_mode and ex.text_query and not ex.text_is_free and ex.text_mode == "hybrid":
+            ex.text_mode = self.concept_text_mode
         ex.notes.extend(self._coverage_notes(plan))
         trace.record("route", route=ex.route, execution_plan=ex.to_dict())
         notes: list[str] = []
@@ -131,7 +142,7 @@ class SearchPipeline:
         retrieval = await run_in_threadpool(retrieve, ex, k, depth)
         info = None
         if use_verifier and retrieval.fused:
-            remaining_ms = deadline_ms - (time.perf_counter() - t0) * 1000
+            remaining_ms = deadline_ms - (time.perf_counter() - t0) * 1000  # the verifier gets what is left
             load_cards = partial(run_in_threadpool, self.domain.render_cards, ex.target)
             verified = await verifier.rerank(query, retrieval.fused, load_cards, remaining_ms)
             retrieval.fused = verified.fused

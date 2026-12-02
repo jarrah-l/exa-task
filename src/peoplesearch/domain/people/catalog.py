@@ -1,7 +1,7 @@
 """Entity types and field catalog of the people + companies domain, loaded from ``schema.toml``.
 
 The names below are the schema's own (entity types, text collections, scopes), exposed for this
-domain's code (graph compiler, ingest, fallback parser) that has to refer to them.
+domain's code (graph compiler, ingest) that has to refer to them.
 """
 
 from __future__ import annotations

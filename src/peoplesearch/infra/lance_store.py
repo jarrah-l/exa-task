@@ -32,9 +32,11 @@ def _sql_list(ids: Sequence[str]) -> str:
 
 
 class LanceTextStore:
-    def __init__(self, index_dir: Path, embedder: Embedder):
+    def __init__(self, index_dir: Path, embedder: Embedder, index_cache_mb: int = 256, metadata_cache_mb: int = 64):
         index_dir.mkdir(parents=True, exist_ok=True)
-        self.db = lancedb.connect(str(index_dir))
+        self.session = lancedb.Session(index_cache_size_bytes=index_cache_mb << 20,
+                                       metadata_cache_size_bytes=metadata_cache_mb << 20)
+        self.db = lancedb.connect(str(index_dir), session=self.session)
         self.embedder = embedder
         self.reranker = RRFReranker()
         self._tables: dict[str, Any] = {}
@@ -72,8 +74,9 @@ class LanceTextStore:
         self._tables.pop(name, None)
         return len(rows)
 
-    def has_collection(self, name: str) -> bool:
-        return name in self.db.table_names()
+    def cache_bytes(self) -> int:
+        """Bytes LanceDB currently holds in its index and metadata caches."""
+        return self.session.size_bytes
 
     # ------------------------------------------------------------------ read
 

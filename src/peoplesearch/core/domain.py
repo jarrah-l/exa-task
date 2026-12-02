@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
 
 from .catalog import FieldCatalog
-from .interfaces import GraphStore, QueryParser, Resolver, TextStore
+from .interfaces import GraphStore, Resolver, TextStore
 from .plan import Constraint
 from .vocab import VocabIndex
 
@@ -37,7 +37,6 @@ class Domain:
     default_target: str
     graph: GraphStore
     text: TextStore
-    fallback_parser: QueryParser
     resolver: Resolver
     # Prompt material for the LLM parser: free-form guidance plus (query, plan-json) examples.
     llm_guidance: str = ""

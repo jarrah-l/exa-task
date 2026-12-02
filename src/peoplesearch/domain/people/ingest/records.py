@@ -30,13 +30,6 @@ def _int(v: Any) -> int | None:
         return None
 
 
-def _float(v: Any) -> float | None:
-    try:
-        return float(v)
-    except (TypeError, ValueError):
-        return None
-
-
 def iter_jsonl(data_dir: Path, prefix: str) -> Iterator[dict[str, Any]]:
     """Yield records from ``<prefix>*.jsonl`` in ``data_dir``, or inside any zip there."""
     files = sorted(data_dir.glob(f"{prefix}*.jsonl"))

@@ -129,13 +129,6 @@ class VocabIndex:
         top = top[np.argsort(-sims[top], kind="stable")]
         return [(self._values[i], float(sims[i]), self._counts[i]) for i in top]
 
-    def share(self, value: str) -> float | None:
-        """Fraction of the carrying records that carry ``value``; None without carrier data."""
-        i = self._by_value.get(value.lower()) if self.available else None
-        if i is None or not self._carriers:
-            return None
-        return len(self._carried_by[i]) / len(self._carriers)
-
     def siblings(self, values: list[str], min_share: float, limit: int) -> list[str]:
         """Values most of whose carriers already carry one of ``values``: narrower or sibling labels
         that co-occur with them ("health technology" alongside "healthcare"). A broad parent fails the
@@ -149,7 +142,9 @@ class VocabIndex:
             for r in self._carriers[rec]:
                 if r not in rows:
                     overlap[r] = overlap.get(r, 0) + 1
-        ratio = {r: n / len(self._carried_by[r]) for r, n in overlap.items()}
+        # Lower confidence bound of the overlap share, not the raw share: a label carried by one or two
+        # records that happen to overlap ("microsoft word" on one AI company) is no evidence of kinship.
+        ratio = {r: _wilson_lower(n, len(self._carried_by[r])) for r, n in overlap.items()}
         keep = sorted((r for r, x in ratio.items() if x >= min_share), key=lambda r: (-ratio[r], -len(self._carried_by[r])))
         return [self._values[r] for r in keep[:limit]]
 
@@ -181,3 +176,13 @@ class VocabIndex:
                 if len(found) >= limit:
                     return list(found.items())[:limit]
         return list(found.items())
+
+
+def _wilson_lower(hits: int, n: int, z: float = 1.96) -> float:
+    """Lower bound of the 95% Wilson score interval for a proportion of ``hits`` out of ``n``."""
+    if n == 0:
+        return 0.0
+    p = hits / n
+    centre = p + z * z / (2 * n)
+    spread = z * ((p * (1 - p) + z * z / (4 * n)) / n) ** 0.5
+    return (centre - spread) / (1 + z * z / n)

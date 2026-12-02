@@ -11,8 +11,9 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
-from peoplesearch.app import build_pipeline
+from peoplesearch.app import build_pipeline, warm_graph_from_cache
 from peoplesearch.config import get_settings
 from peoplesearch.core.backends import Backends
 from peoplesearch.core.results import SearchResponse
@@ -26,6 +27,10 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     state["pipeline"] = build_pipeline(settings)
     state["settings"] = settings
+    await state["pipeline"].warm_up()
+    if settings.graph_warmup_plans:
+        # Before serving, not alongside: run concurrently, it slowed the first minute of real queries.
+        await run_in_threadpool(warm_graph_from_cache, state["pipeline"], settings)
     yield
     state.clear()
 
@@ -69,7 +74,18 @@ async def search(
 
 @app.get("/health")
 async def health() -> dict:
-    return {"ok": "pipeline" in state}
+    """Liveness, plus the process's memory so growth across queries is easy to watch."""
+    out: dict = {"ok": "pipeline" in state}
+    try:
+        status = Path("/proc/self/status").read_text().splitlines()
+        fields = dict(line.split(":", 1) for line in status if ":" in line)
+        out["rss_mb"] = int(fields["VmRSS"].split()[0]) // 1024
+        out["threads"] = int(fields["Threads"])
+    except (OSError, KeyError, ValueError):  # not Linux
+        pass
+    if "pipeline" in state:
+        out["lance_cache_mb"] = round(state["pipeline"].domain.text.cache_bytes() / 2**20, 1)
+    return out
 
 
 @app.get("/", include_in_schema=False)

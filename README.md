@@ -18,7 +18,7 @@ curl -G localhost:8000/search --data-urlencode "q=people that work at google"
 
 The OpenRouter key is read from `/Users/work_trial/query_router/open_router_key` (override with
 `OPENROUTER_KEY_FILE=...`). It is mounted as a Docker secret and never copied into the image or repo.
-Without a key the service runs with rule-based parsing only.
+Without a key every query is searched as plain text (hybrid search over the whole query).
 
 Local dev (API outside Docker, usually faster on a Mac): `make install && make dev`. Tests: `make test`.
 
@@ -42,14 +42,14 @@ The response contains `results` (each with `id`, `type`, `score`, `display`, `ev
 
 ### Debugging UI
 
-Open <http://localhost:8000/> for a single-page UI over `/search?debug=true`. It shows the rule and
-LLM parsers' plans side by side, the resolved plan, routing, expansions, the Cypher sent to Neo4j,
+Open <http://localhost:8000/> for a single-page UI over `/search?debug=true`. It shows the fallback and
+LLM plans side by side, the resolved plan, routing, expansions, the Cypher sent to Neo4j,
 each retrieval list before fusion (graph, vector, lexical and LanceDB's hybrid RRF), the fused
 ranking with its score breakdown and source ranks, and the final results with evidence. Hovering a
 row highlights that entity in every list. The query and settings live in the URL, so a view can be
 shared or reloaded.
 
-The trace is a list of `{stage, at_ms, ...}` events (`parse.rules`, `parse.llm`, `resolve`, `route`,
+The trace is a list of `{stage, at_ms, ...}` events (`parse.fallback`, `parse.llm`, `resolve`, `route`,
 `expand`, `graph.cypher`, `graph`, `text`, `fuse`, `names`) recorded through `core/trace.py`.
 Recording is a no-op unless `debug=true`. In debug mode each hybrid text search is re-run as
 vector-only and lexical-only to expose both halves; that extra time is reported as `debug_extra_ms`.
@@ -66,10 +66,9 @@ query ─► parse ─────► resolve ──────────► 
 The pipeline holds no hand-written vocabulary. The LLM says what the user means, in their words; the
 data says which values exist; how a concept is matched depends only on the field's kind.
 
-1. **Parse** (`core/parsing.py`, `domain/people/fallback_parser.py`). The LLM parser races a fallback
-   that only spots company and school names known to the corpus and searches the rest of the query
-   semantically. The LLM plan is used if it arrives within `PS_LLM_DEADLINE_MS` (650 ms). Late answers
-   still fill a cache. The prompt is generated from the catalog: fields grouped by kind, closed-set
+1. **Parse** (`core/parsing.py`). The LLM plan is used if it arrives within `PS_LLM_DEADLINE_MS`
+   (650 ms). Otherwise the fallback interprets nothing: it searches the whole query as text (hybrid
+   vector + BM25) and the reranker orders the result. Late answers still fill a cache. The prompt is generated from the catalog: fields grouped by kind, closed-set
    values and numeric percentiles taken from the data (`field_stats.json`), and a few general rules.
 2. **Plan** (`core/plan.py`). A list of typed constraints (`field op value`, temporal, hard/soft,
    negated) plus a residual `text_query`. This is the system's central data structure.
@@ -102,7 +101,7 @@ src/peoplesearch/
   core/            generic pipeline: plan, catalog, routing, executor, ranking, parsing (no corpus knowledge)
   infra/           LanceDB hybrid store, Neo4j client, embedders
   domain/people/   everything specific to this corpus: schema.toml (entity types and fields), vocab, normalisation,
-                   graph schema + Cypher compiler, gazetteer, fallback parser, ingest,
+                   graph schema + Cypher compiler, gazetteer, ingest,
                    prompt.toml (parser guidance, per-kind notes, worked examples: data, not code)
   api/             FastAPI app
   app.py           composition root (the only place concrete implementations are chosen)
@@ -116,15 +115,13 @@ condition to `CONDITIONS` in `domain/people/graph.py`. The LLM prompt picks it u
 Environment variables (prefix `PS_`, see `config.py`): `PS_EMBED_MODEL`
 (default `openai/text-embedding-3-small` through OpenRouter, with the same key as the LLM parser),
 `PS_EMBED_BASE_URL` / `PS_EMBED_API_KEY_FILE` (for example to use api.openai.com with an OpenAI key), `PS_LLM_MODEL`, `PS_LLM_PROVIDERS` (OpenRouter provider order,
-default `Cerebras,Groq`), `PS_LLM_DEADLINE_MS`, `PS_TAG_TAU` (0.7), `PS_VERIFY_ENABLED`, `PS_VERIFY_MODEL`, `PS_VERIFY_DEPTH`, `PS_VERIFY_WEIGHT`, `PS_TOTAL_DEADLINE_MS` (1000), `PS_TAG_SIBLING_SHARE` (0.5: also admit tags that mostly co-occur with the matched ones), `PS_VECTOR_FROM_QUERY` (on: vector search embeds the raw query while the
-LLM parses, rather than the plan's text query after it), `PS_BACKENDS` (default `all`), `PS_NEO4J_URI`, ...
+default `Cerebras,Groq`), `PS_LLM_DEADLINE_MS`, `PS_TAG_TAU` (0.7), `PS_VERIFY_ENABLED`, `PS_VERIFY_MODEL`, `PS_VERIFY_DEPTH`, `PS_VERIFY_WEIGHT`, `PS_TOTAL_DEADLINE_MS` (1000), `PS_TAG_SIBLING_SHARE` (0.5: also admit tags that mostly co-occur with the matched ones), `PS_BACKENDS` (default `all`), `PS_NEO4J_URI`, ...
 
 Switches that are off by default while evals decide (see the comments in `config.py`):
 `PS_VOCAB_HINTS` / `?hints=true` (show the parser matching vocabulary values), `PS_VALUE_EMBEDDER_DIR`
 (in-process model for those hints; vectors built by `peoplesearch vocab-local`, needs the `local-values`
 extra), `PS_SPECULATIVE_TEXT` (latency: start text search on the raw query while the LLM parses; did not help
-cold), `PS_TAG_MAX_SHARE` (tag frequency cap),
-`PS_SOFT_MATCH_WEIGHT`.
+cold), `PS_SOFT_MATCH_WEIGHT`.
 
 ### Alternate names
 

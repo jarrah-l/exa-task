@@ -16,7 +16,6 @@ from .catalog import CATALOG, DEFAULT_TARGET, ENTITIES
 from .gazetteer import Gazetteer
 from .graph import PeopleGraph
 from .resolver import PeopleResolver
-from .fallback_parser import FallbackParser
 from .text_filters import scoped_text_filter
 
 GAZETTEER_FILE = "gazetteer.json"
@@ -35,7 +34,6 @@ def build_domain(neo4j: Neo4jClient, text: TextStore, index_dir: Path, rich_card
         default_target=DEFAULT_TARGET,
         graph=graph,
         text=text,
-        fallback_parser=FallbackParser(gaz),
         resolver=PeopleResolver(gaz),
         llm_guidance=PROMPT.guidance,
         llm_examples=PROMPT.examples,
