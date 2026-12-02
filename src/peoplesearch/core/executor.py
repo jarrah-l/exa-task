@@ -21,10 +21,6 @@ from .text import make_snippet
 # How many text hits (chunks) to pull before grouping by entity. Chunks are per related record,
 # so we over-fetch relative to k to still have k distinct entities after grouping.
 TEXT_OVERFETCH = 8
-# When text search is restricted to graph candidates, fetch enough chunks to reach most of them:
-# a candidate the text search never returns keeps only its prior and sinks below every text hit.
-# Two chunks per candidate, up to this many.
-SCOPED_TEXT_LIMIT = 2000
 # Longest ranked lists kept in a debug trace; deeper ranks rarely matter and bloat the payload.
 TRACE_DEPTH = 200
 
@@ -139,8 +135,7 @@ class Executor:
                     entity.collection,
                     ex.text_query,
                     vector=vector,
-                    limit=max(keep * TEXT_OVERFETCH, min(2 * len(restrict), SCOPED_TEXT_LIMIT)) if restrict
-                    else keep * TEXT_OVERFETCH,
+                    limit=keep * TEXT_OVERFETCH,
                     restrict_ids=restrict,
                     where=" AND ".join(f"({w})" for w in wheres) or None,
                     mode=ex.text_mode,
