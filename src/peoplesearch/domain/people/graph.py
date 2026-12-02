@@ -43,6 +43,10 @@ class _Params:
         # one per nested plan, and the list variables they bind (see ``_precomputed``).
         self.preludes: list[str] = []
         self.lists: list[str] = []
+        # Key list variable -> its evidence list [{key, n, via}] (see ``_precomputed``).
+        self.evidence: dict[str, str] = {}
+        # id(constraint) -> key list variable, for constraints compiled through a prelude.
+        self.list_of: dict[int, str] = {}
 
     def __call__(self, value: Any) -> str:
         name = f"p{len(self.values)}"
@@ -74,19 +78,64 @@ def _word_match(expr: str, value, P: _Params) -> str:
     return f"any(t IN {P(_terms(value))} WHERE {expr} CONTAINS (' ' + t))"
 
 
+def _anchored(c: Constraint) -> bool:
+    """Whether a constraint names specific entities (by name, or as a nested plan's collected keys), so a
+    query can start from an index seek on them."""
+    return (bool(c.resolved) or c.where is not None) and not _is_tags(c) and c.required and not c.negate
+
+
 def _precomputed(target: str, constraints: Sequence[Constraint], P: _Params) -> str:
     """Compile a nested plan into a prelude that collects its matching keys once, and return the list
     variable. Keeps the whole multi-hop query one statement while letting the outer MATCH start from
-    an index seek on those keys, instead of re-checking the nested pattern for every outer row."""
+    an index seek on those keys, instead of re-checking the nested pattern for every outer row.
+
+    When the nested plan names entities ("used to work at X"), the prelude's own MATCH starts from them
+    and walks out, rather than scanning every node of the target type and testing each one.
+    """
     node, key = (P.var("n"), "key") if target == COMPANY else (P.var("n"), "id")
     label = "Company" if target == COMPANY else "Person"
-    conds = _entity_conds(target, constraints, node, P)
-    out = P.var("k")
+    match, first, rest, via = f"({node}:{label})", [], list(constraints), []
+    if target == COMPANY:
+        anchor = next((c for c in rest if _scope_of(c) == STAFF and _anchored(c)), None)
+        if anchor is not None:
+            pattern, where = _staff_match(anchor, {"c": node}, P, via=via)
+            match, first = pattern.replace(f"({node})", f"({node}:Company)", 1), [where]
+            rest = [c for c in rest if c is not anchor]
+    else:
+        scoped = [c for c in rest if c.required and not c.negate and _scope_of(c) in (JOB, EDU)
+                  and CATALOG.get(c.field).kind is not FieldKind.TEXT and c.field in CONDITIONS]
+        group = next((g for g in _group(scoped) if any(_anchored(c) for c in g.constraints)), None)
+        if group is not None:
+            v = ({"p": node, "w": P.var("w"), "c": P.var("c")} if group.scope == JOB
+                 else {"p": node, "e": P.var("e"), "s": P.var("s")})
+            match = (f"({node}:Person)-[{v['w']}:WORKED_AT]->({v['c']}:Company)" if group.scope == JOB
+                     else f"({node}:Person)-[{v['e']}:STUDIED_AT]->({v['s']}:School)")
+            first = [x for x in [_temporal(group.temporal, v)] + [CONDITIONS[c.field](c, v, P) for c in group.constraints] if x]
+            rest = [c for c in rest if not any(c is g for g in group.constraints)]
+            if group.scope == JOB:
+                inner = next((P.list_of[id(c)] for c in group.constraints if id(c) in P.list_of), None)
+                via.append(f"coalesce({v['w']}.title, '?') + ' @ ' + {v['c']}.name"
+                           + (_chain(inner, f"{v['c']}.key", P) if inner else ""))
+            else:
+                via.append(f"{v['s']}.name")
+    conds = first + _entity_conds(target, rest, node, P)
+    out, ev = P.var("k"), P.var("kv")
     # Earlier preludes (this plan's own nested plans) are imported so their lists can be used here.
-    P.preludes.append(f"CALL ({', '.join(P.lists)}) {{ MATCH ({node}:{label})" + (f" WHERE {' AND '.join(conds)}" if conds else "")
-                      + f" RETURN collect({node}.{key}) AS {out} }}")
+    # Each prelude also returns, per key, how many related records qualified it and two of them
+    # (``via``), so results can show the whole chain and rank by how strongly they are linked.
+    imports = ", ".join(P.lists + [P.evidence[x] for x in P.lists])
+    P.preludes.append(
+        f"CALL ({imports}) {{ MATCH {match}" + (f" WHERE {' AND '.join(conds)}" if conds else "")
+        + f" WITH {node}, collect(DISTINCT {via[0] if via else 'null'}) AS vias"
+        + f" RETURN collect({node}.{key}) AS {out}, collect({{key: {node}.{key}, n: size(vias), via: vias[..2]}}) AS {ev} }}")
     P.lists.append(out)
+    P.evidence[out] = ev
     return out
+
+
+def _chain(keys: str, key_expr: str, P: _Params) -> str:
+    """Cypher appending the evidence of the nested match that qualified ``key_expr`` ("" if none)."""
+    return f" + coalesce(' <- ' + head([e IN {P.evidence[keys]} WHERE e.key = {key_expr} | e.via[0]]), '')"
 
 
 def _with_preludes(cypher: str, P: _Params) -> str:
@@ -94,6 +143,7 @@ def _with_preludes(cypher: str, P: _Params) -> str:
     if not P.preludes:
         return cypher
     carry = "".join(", " + x for x in P.lists)
+    carry += "".join(", " + P.evidence[x] for x in P.lists)
     cypher = cypher.replace("\nWITH p,", f"\nWITH p{carry},").replace("\nWITH p ", f"\nWITH p{carry} ")
     cypher = cypher.replace("\nWITH c,", f"\nWITH c{carry},").replace("\nWITH c ", f"\nWITH c{carry} ")
     return "\n".join(P.preludes) + "\n" + cypher
@@ -101,7 +151,9 @@ def _with_preludes(cypher: str, P: _Params) -> str:
 
 def _employer(c: Constraint, v: dict, P: _Params) -> str:
     if c.where is not None and c.resolved is None:  # a structural nested plan, compiled in place
-        return f"{v['c']}.key IN {_precomputed(COMPANY, c.where.constraints, P)}"
+        keys = _precomputed(COMPANY, c.where.constraints, P)
+        P.list_of[id(c)] = keys
+        return f"{v['c']}.key IN {keys}"
     if c.resolved is not None and c.where is not None:
         return f"{v['c']}.key IN {P(c.resolved)}"
     if c.resolved:
@@ -128,19 +180,23 @@ def _school(c: Constraint, v: dict, P: _Params) -> str:
     return f"{v['s']}.key IN {P(c.resolved)}" if c.resolved else f"{v['s']}.key IN {P(_terms(c.value))}"
 
 
-def _staff_match(c: Constraint, v: dict, P: _Params, person: str = "") -> tuple[str, str]:
+def _staff_match(c: Constraint, v: dict, P: _Params, person: str = "",
+                 via: list[str] | None = None) -> tuple[str, str]:
     """Pattern and condition linking company ``v['c']`` to a current employee who satisfies ``c``.
 
-    ``person`` names the employee node, for queries that count or list them.
+    ``person`` names the employee node, for queries that count or list them. ``via``, if given, receives
+    a Cypher string expression describing that employee, for evidence.
     """
     c_ = v["c"]
     person = person or P.var("m")
     if c.field == "employee":
-        return _employee_match(c, c_, P, person)
+        return _employee_match(c, c_, P, person, via)
     w, x, o, s = P.var("w"), P.var("x"), P.var("o"), P.var("s")
     if c.field == "staff_past_employer":
         # Previously at the other company, and not merely a second current role there.
         other = _employer(c, {"c": o}, P)
+        if via is not None:
+            via.append(f"{person}.name + ', ' + coalesce({w}.title, '?') + ', ex-' + {o}.name")
         return (f"({c_})<-[{w}:WORKED_AT]-({person}:Person)-[{x}:WORKED_AT]->({o}:Company)",
                 f"{w}.is_current AND NOT {x}.is_current AND {o} <> {c_} AND {other}")
     school = _school(c, {"s": s}, P)
@@ -148,6 +204,8 @@ def _staff_match(c: Constraint, v: dict, P: _Params, person: str = "") -> tuple[
     if c.field == "founder_school":
         founder = (f" AND ({w}.seniority = 'Founder' OR "
                    f"{_word_match(f'{w}.title_norm', ['founder', 'co founder', 'cofounder'], P)})")
+    if via is not None:
+        via.append(f"{person}.name + ', ' + coalesce({w}.title, '?') + ', studied at ' + {s}.name")
     return (f"({c_})<-[{w}:WORKED_AT]-({person}:Person)-[:STUDIED_AT]->({s}:School)",
             f"{w}.is_current{founder} AND {school}")
 
@@ -170,7 +228,8 @@ def bound_on_link(c: Constraint) -> list[Constraint]:
             and (ic.temporal is Temporal.ANY or ic.temporal not in anchored)]
 
 
-def _employee_match(c: Constraint, company: str, P: _Params, person: str) -> tuple[str, str]:
+def _employee_match(c: Constraint, company: str, P: _Params, person: str,
+                    via: list[str] | None = None) -> tuple[str, str]:
     """A person matching the nested plan whose job at ``company`` satisfies the facts ``bound_on_link``
     assigns to it. The nested plan is either already executed (ids in ``c.resolved``) or compiled here."""
     w = P.var("w")
@@ -180,11 +239,33 @@ def _employee_match(c: Constraint, company: str, P: _Params, person: str) -> tup
         conds = [f"{person}.id IN {P(c.resolved)}"]
     else:
         rest = [x for x in (c.where.constraints if c.where is not None else []) if not any(x is b for b in bound)]
-        conds = [f"{person}.id IN {_precomputed(PERSON, rest, P)}"] if rest else []
+        inner = _precomputed(PERSON, rest, P) if rest else None
+        conds = [f"{person}.id IN {inner}"] if inner else []
+        if via is not None:
+            via.append(f"{person}.name + ', ' + coalesce({w}.title, '?')" + (_chain(inner, f"{person}.id", P) if inner else ""))
     for ic in bound:
         conds += [x for x in (_temporal(ic.temporal, v), CONDITIONS[ic.field](ic, v, P)) if x]
     conds += [x for x in [_temporal(c.temporal, v)] if x]
+    conds += _elsewhere(c, company, P)
     return f"({company})<-[{w}:WORKED_AT]-({person}:Person)", " AND ".join(conds) or "true"
+
+
+def _elsewhere(c: Constraint, company: str, P: _Params) -> list[str]:
+    """Keep the linking company apart from the companies the nested plan's own jobs are at.
+
+    "Startups founded by ex-Chime people" links a company to someone whose *other* job was at Chime;
+    without this, Chime links to itself through any of its own staff (the same job read twice).
+    """
+    out = []
+    for ic in c.where.constraints if c.where is not None else []:
+        spec = CATALOG.get(ic.field)
+        if not (ic.required and not ic.negate and _scope_of(ic) == JOB and spec.links == COMPANY):
+            continue
+        if id(ic) in P.list_of:
+            out.append(f"NOT {company}.key IN {P.list_of[id(ic)]}")
+        elif ic.resolved:
+            out.append(f"NOT {company}.key IN {P(ic.resolved)}")
+    return out
 
 
 def _entity_conds(target: str, constraints: Sequence[Constraint], var: str, P: _Params) -> list[str]:
@@ -386,6 +467,10 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
         pattern = _SCOPE_PATTERN[g.scope][0].format(**v).replace("(p)", "(p:Person)" if i == 0 else "(p)")
         lines.append(f"MATCH {pattern}" + (f" WHERE {' AND '.join(conds)}" if conds else ""))
         ev = _SCOPE_EVIDENCE[g.scope].format(**v)
+        nested = next((P.list_of[id(c)] for c in g.constraints if id(c) in P.list_of), None)
+        if nested:  # the job's employer qualified through a nested plan: say how, and how strongly
+            link = f"head([e IN {P.evidence[nested]} WHERE e.key = {v['c']}.key])"
+            ev = ev[:-1] + f", via: {link}.via, links: {link}.n}}"
         # The counted group also counts its distinct far-end nodes (employers, schools) per person.
         # Counted by name, so one company split across several nodes (two "Amazon" records) counts once.
         far = v.get("c") or v.get("s")
@@ -402,8 +487,12 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
     group_vars = [x for x in carried if x.startswith("g")]
     count_vars = "" if counted is None else ", n, examples"
     lines.append(f"WITH p, [{', '.join(group_vars)}] AS groups{count_vars}, {' + '.join(soft) or '0'} AS soft")
-    lines.append(f"RETURN p.id AS id, p.prior AS prior, p.location AS location, groups{count_vars}, soft "
-                 f"ORDER BY {'n DESC, ' if counted is not None else ''}soft DESC, prior DESC LIMIT {P(limit)}")
+    # With nested plans, more qualifying related records (more ex-Google founders) rank first.
+    links = (f", reduce(t = 0, g IN groups | t + reduce(u = 0, j IN g | u + coalesce(j.links, 0))) AS links"
+             if P.list_of else "")
+    lines.append(f"RETURN p.id AS id, p.prior AS prior, p.location AS location, groups{count_vars}, soft{links} "
+                 f"ORDER BY {'n DESC, ' if counted is not None else ''}soft DESC{', links DESC' if links else ''}, "
+                 f"prior DESC{', p.id' if links else ''} LIMIT {P(limit)}")
     return _with_preludes("\n".join(lines), P), P.values, groups
 
 
@@ -419,8 +508,18 @@ def compile_company_query(constraints: Sequence[Constraint], limit: int) -> tupl
         match = match.replace("(c)", "(c:Company)", 1)
         conds.append(where)
     soft = []
+    chains = []
     for c in constraints:
         if c is counted:
+            continue
+        if c.required and not c.negate and ((c.where is not None and c.resolved is None)
+                                            or (_scope_of(c) == STAFF and _anchored(c))):
+            # A fact about the company's people (a nested plan, or named schools/employers): collect the
+            # qualifying companies (with how and how many) once, walking out from the named entities,
+            # then filter on them. Checking it per company instead scans every company's staff.
+            keys = _precomputed(COMPANY, [c], P)
+            conds.append(f"c.key IN {keys}")
+            chains.append(f"head([e IN {P.evidence[keys]} WHERE e.key = c.key])")
             continue
         cond = CONDITIONS[c.field](c, v, P)
         if not c.required:
@@ -433,9 +532,14 @@ def compile_company_query(constraints: Sequence[Constraint], limit: int) -> tupl
         carried = ", n, examples"
     lines.append(f"WITH c{carried}, {' + '.join(soft) or '0'} AS soft")
     order = "n DESC, " if counted is not None else ""
-    lines.append(f"RETURN c.key AS id, c.prior AS prior, soft{carried}, c{{.industry, .employees, .founded_year, "
+    chain = ""
+    if chains:
+        chain = f", [{', '.join(chains)}] AS chain, reduce(t = 0, e IN [{', '.join(chains)}] | t + e.n) AS links"
+    lines.append(f"RETURN c.key AS id, c.prior AS prior, soft{carried}{chain}, c{{.industry, .employees, .founded_year, "
                  ".total_funding, .revenue} AS facts")
-    lines.append(f"ORDER BY {order}soft DESC, prior DESC LIMIT {P(limit)}")
+    # Ties broken by key for nested queries, so their order (and P@k) doesn't depend on the query plan.
+    lines.append(f"ORDER BY {order}soft DESC{', links DESC' if chains else ''}, prior DESC{', c.key' if chains else ''} "
+                 f"LIMIT {P(limit)}")
     return _with_preludes("\n".join(lines), P), P.values
 
 
@@ -506,11 +610,12 @@ class PeopleGraph:
 
     def inlines(self, c: Constraint) -> bool:
         """Whether a nested plan can be compiled into the outer query (all graph, no text search);
-        otherwise the pipeline executes it first and passes its ids."""
+        otherwise the pipeline executes it first and passes its ids. Soft text facts count too: inlining
+        would drop them ("companies founded by ex-Google engineers" must still look at "engineer")."""
         return c.where is not None and not c.where.text_query and all(
             (spec := CATALOG.get(x.field)) is not None and spec.backend.value == "graph"
             and (x.where is None or x.resolved is not None or self.inlines(x))
-            for x in c.where.constraints if x.required or x.negate)
+            for x in c.where.constraints)
 
     def find(self, target: str, constraints: Sequence[Constraint], limit: int) -> list[GraphHit]:
         if target == COMPANY:
@@ -524,8 +629,10 @@ class PeopleGraph:
             for g, matches in zip(groups, row["groups"]):
                 fields = ", ".join(sorted({c.field for c in g.constraints}))
                 for m in matches:
+                    via = "; ".join(m.get("via") or [])
                     ev.append(Evidence(kind="graph", field=fields,
-                                       text=f"{m['title'] or '?'} @ {m['org']} ({_fmt_span(m)})"))
+                                       text=f"{m['title'] or '?'} @ {m['org']} ({_fmt_span(m)})"
+                                            + (f" <- {via}" if via else "")))
             if any(c.field == "location" and c.required for c in constraints):
                 ev.append(Evidence(kind="graph", field="location", text=f"Based in {row['location']}"))
             count = row.get("n")
@@ -551,6 +658,10 @@ class PeopleGraph:
             }
             ev = [Evidence(kind="graph", field=k, text=f"{k.replace('_', ' ')}: {v}")
                   for k, v in facts.items() if k in used and v is not None]
+            for link in row.get("chain") or []:
+                if link and link.get("via"):
+                    ev.append(Evidence(kind="graph", field="employee",
+                                       text=f"{link['n']} linked: " + "; ".join(link["via"])))
             count = row.get("n")
             if counted is not None:
                 ev.insert(0, _count_evidence(counted, count, row["examples"]))
