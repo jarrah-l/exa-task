@@ -5,9 +5,8 @@
 #   ./scripts/cloud_evals.sh evals/ablation.py --sets ... --split heldout --concurrency 8
 #                                              ...then run that eval command from evals/
 #
-# The cloud environment injects the OpenRouter key as a network secret for *.openrouter.ai. That
-# wildcard does not cover the bare openrouter.ai host, so everything here calls www.openrouter.ai, and
-# the key value the code sees is a placeholder the proxy replaces.
+# The cloud environment injects the OpenRouter key as a network secret, so the key value the code sees
+# is only a placeholder the proxy replaces.
 #
 # Deadlines are raised so parsing and reranking always finish: cloud round trips to OpenRouter are
 # slower than from the Mac, and quality runs should not depend on them. Latency from these runs is
@@ -15,12 +14,10 @@
 set -e
 cd "$(dirname "$0")/.."
 
-export PS_LLM_BASE_URL=https://www.openrouter.ai/api/v1
 export PS_LLM_API_KEY=injected-by-proxy
 export PS_LLM_DEADLINE_MS="${PS_LLM_DEADLINE_MS:-8000}"
 export PS_TOTAL_DEADLINE_MS="${PS_TOTAL_DEADLINE_MS:-20000}"
-export OPENROUTER_BASE_URL=https://www.openrouter.ai/api/v1  # evals/judge.py and evals/llm.py
-export OPENROUTER_API_KEY=injected-by-proxy
+export OPENROUTER_API_KEY=injected-by-proxy  # evals/judge.py and evals/llm.py
 
 if ! docker info >/dev/null 2>&1; then
   (dockerd >/tmp/dockerd.log 2>&1 &)
