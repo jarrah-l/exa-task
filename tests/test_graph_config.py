@@ -24,7 +24,7 @@ def test_shorthand_field_compiles_as_its_nested_plan():
     short = Constraint(field="staff_past_employer", op=Op.IN, value=["Uber"], resolved=["7"])
     nested = Constraint(field="employee", op=Op.WHERE, value=[], temporal=Temporal.CURRENT, where=QueryPlan(
         query="", target="person", constraints=[
-            Constraint(field="employer", op=Op.IN, value=["Uber"], resolved=["7"], temporal=Temporal.FORMER)]))
+            Constraint(field="employer", op=Op.IN, value=["Uber"], resolved=["7"], temporal=Temporal.PAST)]))
     assert compile_company_query([short], 10) == compile_company_query([nested], 10)
 
 

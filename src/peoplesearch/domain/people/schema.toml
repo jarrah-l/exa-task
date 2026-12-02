@@ -40,6 +40,7 @@ key = "key"
 names = ["name"]
 name_rules = "school"
 name_match = ["key"]  # the key is the folded name
+display = ["name"]
 
 # `current` is the boolean property saying the relationship holds now (temporal current/past/former).
 # `evidence` names the properties shown when a relationship is the reason a result matched.
@@ -350,7 +351,7 @@ scope = "staff"
 example = '["Uber"]'
 kind = "entity"
 graph = { via = "employee", temporal = "current", where = [
-  { field = "employer", op = "in", value = "$value", temporal = "former" }] }
+  { field = "employer", op = "in", value = "$value", temporal = "past" }] }
 
 [[fields]]
 name = "staff_school"

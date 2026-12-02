@@ -45,9 +45,14 @@ class Neo4jGraph:
             for g, matches in zip(q.groups, row["groups"]):
                 fields = ", ".join(sorted({c.field for c in g.constraints}))
                 for m in matches:
+                    via = "; ".join(m.get("via") or [])
                     ev.append(Evidence(kind="graph", field=fields,
-                                       text=f"{m['title'] or '?'} @ {m['org']} ({_span(m)})"))
+                                       text=f"{m['title'] or '?'} @ {m['org']} ({_span(m)})"
+                                            + (f" <- {via}" if via else "")))
             ev += self._fact_evidence(constraints, row["facts"] or {})
+            for link, c in zip(row.get("chain") or [], q.chained):
+                if link and link.get("via"):
+                    ev.append(Evidence(kind="graph", field=c.field, text=f"{link['n']} linked: " + "; ".join(link["via"])))
             count = row.get("count_")
             if counted is not None:
                 ev.insert(0, self._count_evidence(counted, count, row["examples"]))

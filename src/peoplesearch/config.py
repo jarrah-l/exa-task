@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     # --- search -----------------------------------------------------------
     default_k: int = 25
     max_graph_candidates: int = 2000
+    # Replay up to this many cached LLM plans against the graph before serving, so first queries skip cold
+    # planning; bounded by graph_warmup_s.
+    graph_warmup_plans: int = 200
+    graph_warmup_s: float = 15.0
     # TAGS fields (company industry/categories): a phrase matches vocabulary values at cosine >= tag_tau,
     # at most tag_limit values per field.
     tag_tau: float = 0.7  # tuned on the train split (0.6 -> 0.7: +0.04-0.05 P@10), held on held-out

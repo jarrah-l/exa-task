@@ -43,6 +43,15 @@ class Params:
         # one per nested plan, and the list variables they bind (see ``CypherCompiler.precomputed``).
         self.preludes: list[str] = []
         self.lists: list[str] = []
+        # Key list variable -> its evidence list [{key, n, via}]: per key, how many related records
+        # qualified it and two of them, so results can show the whole chain and rank by link strength.
+        self.evidence: dict[str, str] = {}
+        # id(constraint) -> key list variable, for constraints compiled through a prelude.
+        self.list_of: dict[int, str] = {}
+
+    def carried(self) -> list[str]:
+        """The preludes' variables, which every later WITH must carry on."""
+        return self.lists + [self.evidence[x] for x in self.lists]
 
     def __call__(self, value: Any) -> str:
         name = f"p{len(self.values)}"
@@ -90,6 +99,7 @@ class Compiled:
     params: dict[str, Any]
     groups: list[Group]
     facts: list[str]  # node properties returned as "facts" for evidence
+    chained: list[Constraint] = field(default_factory=list)  # the constraints behind each "chain" entry
 
 
 class CypherCompiler:
@@ -172,37 +182,113 @@ class CypherCompiler:
 
     def inlines(self, c: Constraint) -> bool:
         """Whether a nested plan can be compiled into the outer query (all graph, no text search);
-        otherwise the pipeline executes it first and passes its ids."""
+        otherwise the pipeline executes it first and passes its ids. Soft text facts count too: inlining
+        would drop them ("companies founded by ex-Google engineers" must still look at "engineer")."""
         return c.where is not None and not c.where.text_query and all(
             (spec := self.catalog.get(x.field)) is not None and spec.backend is Backend.GRAPH
             and (x.where is None or x.resolved is not None or self.inlines(x))
-            for x in c.where.constraints if x.required or x.negate)
+            for x in c.where.constraints)
 
-    def link_match(self, c: Constraint, near: str, near_type: str, P: Params, far: str = "") -> tuple[str, str]:
+    def anchored(self, c: Constraint) -> bool:
+        """Whether a hard constraint names specific entities (by name, or as a nested plan's collected
+        keys), so a query can start from an index seek on them."""
+        m = self.model.get(c.field)
+        names_entities = m is not None and (m.via or m.match == "entity" or bool(self.spec(c).links))
+        return names_entities and (bool(c.resolved) or c.where is not None or bool(m.via)) and c.required \
+            and not c.negate
+
+    def link_match(self, c: Constraint, near: str, near_type: str, P: Params, far: str = "",
+                   via: list[str] | None = None) -> tuple[str, str]:
         """Pattern and condition linking ``near`` to a related record satisfying ``c``, for a field reached
-        through a relationship walked backwards. ``far`` names the related node, for counting it."""
+        through a relationship walked backwards. ``far`` names the related node, for counting it. ``via``,
+        if given, receives a Cypher string expression describing that record, for evidence."""
         c = self.expand(c)
         scope = self.scope_of(c)
         link, far = P.var("r"), far or P.var("o")
         # The related record seen from its own side: the same relationship walked forwards.
         ctx = Ctx(node=far, node_type=scope.far, scope=_forward(scope), link=link, far=near)
         spec, m = self.spec(c), self.model.get(c.field)
+        hop = ""
         if spec.links or m.match == "entity":
             bound = self.bound_on_link(c)
+            inner = None
+            far_node = self.node(scope.far)
             if c.resolved is not None:
-                conds = [f"{far}.{self.node(scope.far).key} IN {P(c.resolved)}"]
+                conds = [f"{far}.{far_node.key} IN {P(c.resolved)}"]
+                described = ""
             elif c.where is not None:
                 rest = [x for x in c.where.constraints if not any(x is b for b in bound)]
-                conds = [f"{far}.{self.node(scope.far).key} IN {self.precomputed(scope.far, rest, P)}"] if rest else []
+                g = self._one_record(rest)
+                if g is not None:
+                    # The rest is one related record of the far node naming entities ("used to work at X"):
+                    # walk one more hop from there instead of collecting the far nodes in a prelude.
+                    iscope = self.model.scopes[g.scope]
+                    ictx = Ctx(far, scope.far, iscope, P.var("r"), P.var("o"))
+                    hop = self.pattern(iscope, far, ictx.link, ictx.far)[len(f"({far})"):]
+                    conds = [x for x in [self.temporal(g.temporal, ictx, P)] + [self.cond(x, ictx, P) for x in rest] if x]
+                    # Named by the far node alone, so one person counts once however many such records.
+                    described = f" + ' <- ' + {ictx.far}.{self.node(iscope.far).name_property}"
+                else:
+                    inner = self.precomputed(scope.far, rest, P) if rest else None
+                    conds = [f"{far}.{far_node.key} IN {inner}"] if inner else []
+                    described = self._chain(inner, f"{far}.{far_node.key}", P)
             else:
                 conds = [self.match_entity(c, far, scope.far, P)]
+                described = ""
+            if via is not None:
+                via.append(f"{far}.{far_node.name_property} + coalesce(', ' + {self._title(ctx)}, ''){described}")
             for ic in bound:
                 conds += [x for x in (self.temporal(ic.temporal, ctx, P), self.cond(ic, ctx, P)) if x]
+            conds += self._elsewhere(c, scope, near, P)
         else:  # a plain fact on the related record: ``on`` is relative to the target (far = the related node)
             conds = [self.test(m, c, {"node": near, "link": link, "far": far}[m.on], P)]
         conds += [x for x in [self.temporal(c.temporal, ctx, P)] if x]
-        return self.pattern(scope, near, link, far), " AND ".join(conds) or "true"
+        return self.pattern(scope, near, link, far) + hop, " AND ".join(conds) or "true"
 
+    def _one_record(self, constraints: Sequence[Constraint]) -> Group | None:
+        """The constraints as one group about a single related record that names entities, if they are."""
+        if not constraints or not all(c.required and not c.negate and self._grouped(c)
+                                      and self.spec(c).kind is not FieldKind.TEXT for c in constraints):
+            return None
+        groups = group(list(constraints), self._scope_name)
+        if len(groups) != 1 or not any(self.anchored(c) for c in groups[0].constraints):
+            return None
+        return groups[0]
+
+    def _record(self, ctx: Ctx) -> str:
+        """Cypher describing a related record for evidence: "title @ name", or the name alone."""
+        return f"coalesce({self._title(ctx)} + ' @ ', '') + {ctx.far}.{self.node(ctx.scope.far).name_property}"
+
+    def _elsewhere(self, c: Constraint, scope: Scope, near: str, P: Params) -> list[str]:
+        """Keep the linking node apart from the nodes the nested plan's own records point at, over the
+        same relationship.
+
+        "Startups founded by ex-Chime people" links a company to someone whose *other* job was at Chime;
+        without this, Chime links to itself through any of its own staff (the same job read twice).
+        """
+        out = []
+        key = self.node(scope.near).key
+        for ic in c.where.constraints if c.where is not None else []:
+            inner = self.scope_of(ic)
+            if not (ic.required and not ic.negate and inner is not None
+                    and inner.relationship is scope.relationship and self.spec(ic).links == scope.near):
+                continue
+            if id(ic) in P.list_of:
+                out.append(f"NOT {near}.{key} IN {P.list_of[id(ic)]}")
+            elif ic.resolved:
+                out.append(f"NOT {near}.{key} IN {P(ic.resolved)}")
+        return out
+
+    def _title(self, ctx: Ctx) -> str:
+        """Cypher for the relationship's title property (a job title, a degree), or null."""
+        prop = ctx.scope.relationship.evidence.get("title")
+        return f"{ctx.link}.{prop}" if prop else "null"
+
+    def _chain(self, keys: str | None, key_expr: str, P: Params) -> str:
+        """Cypher appending the evidence of the nested match that qualified ``key_expr`` ("" if none)."""
+        if keys is None:
+            return ""
+        return f" + coalesce(' <- ' + head([e IN {P.evidence[keys]} WHERE e.key = {key_expr} | e.via[0]]), '')"
     # ------------------------------------------------------------------ conditions
 
     def cond(self, c: Constraint, ctx: Ctx, P: Params) -> str:
@@ -220,7 +306,9 @@ class CypherCompiler:
         if m.match == "entity":
             node_type = ctx.type_of(m.on)
             if c.where is not None and c.resolved is None:  # a structural nested plan, compiled in place
-                return f"{var}.{self.node(node_type).key} IN {self.precomputed(node_type, c.where.constraints, P)}"
+                keys = self.precomputed(node_type, c.where.constraints, P)
+                P.list_of[id(c)] = keys
+                return f"{var}.{self.node(node_type).key} IN {keys}"
             if c.resolved is not None:
                 return f"{var}.{self.node(node_type).key} IN {P(c.resolved)}"
             return self.match_entity(c, var, node_type, P)
@@ -229,14 +317,43 @@ class CypherCompiler:
     def precomputed(self, node_type: str, constraints: Sequence[Constraint], P: Params) -> str:
         """Compile a nested plan into a prelude that collects its matching keys once, and return the list
         variable. Keeps the whole multi-hop query one statement while letting the outer MATCH start from
-        an index seek on those keys, instead of re-checking the nested pattern for every outer row."""
+        an index seek on those keys, instead of re-checking the nested pattern for every outer row.
+
+        When the nested plan names entities ("used to work at X"), the prelude's own MATCH starts from them
+        and walks out, rather than scanning every node of the type and testing each one.
+        """
         node, var = self.node(node_type), P.var("n")
-        conds = self.entity_conds(node_type, constraints, var, P)
-        out = P.var("k")
+        match, first, rest, via = f"({var}:{node.label})", [], list(constraints), []
+        # A fact about related records walked backwards (a company's people) that names entities.
+        anchor = next((c for c in rest if not self._grouped(c) and self.scope_of(c) is not None
+                       and self.scope_of(c).reverse and self.anchored(c)), None)
+        if anchor is not None:
+            pattern, where = self.link_match(anchor, var, node_type, P, via=via)
+            match, first = pattern.replace(f"({var})", match, 1), [where]
+            rest = [c for c in rest if c is not anchor]
+        else:  # or a group of facts about one forward related record (one job) that names entities
+            scoped = [c for c in rest if c.required and not c.negate and self._grouped(c)
+                      and self.spec(c).kind is not FieldKind.TEXT]
+            g = next((g for g in group(scoped, self._scope_name) if any(self.anchored(c) for c in g.constraints)),
+                     None)
+            if g is not None:
+                scope = self.model.scopes[g.scope]
+                ctx = Ctx(var, node_type, scope, P.var("r"), P.var("o"))
+                match = self.pattern(scope, var, ctx.link, ctx.far, label_near=True)
+                first = [x for x in [self.temporal(g.temporal, ctx, P)] + [self.cond(c, ctx, P) for c in g.constraints]
+                         if x]
+                rest = [c for c in rest if not any(c is x for x in g.constraints)]
+                inner = next((P.list_of[id(c)] for c in g.constraints if id(c) in P.list_of), None)
+                via.append(self._record(ctx) + self._chain(inner, f"{ctx.far}.{self.node(scope.far).key}", P))
+        conds = first + self.entity_conds(node_type, rest, var, P)
+        out, ev = P.var("k"), P.var("kv")
         # Earlier preludes (this plan's own nested plans) are imported so their lists can be used here.
-        P.preludes.append(f"CALL ({', '.join(P.lists)}) {{ MATCH ({var}:{node.label})"
-                          + (f" WHERE {' AND '.join(conds)}" if conds else "") + f" RETURN collect({var}.{node.key}) AS {out} }}")
+        P.preludes.append(
+            f"CALL ({', '.join(P.carried())}) {{ MATCH {match}" + (f" WHERE {' AND '.join(conds)}" if conds else "")
+            + f" WITH {var}, collect(DISTINCT {via[0] if via else 'null'}) AS vias"
+            + f" RETURN collect({var}.{node.key}) AS {out}, collect({{key: {var}.{node.key}, n: size(vias), via: vias[..2]}}) AS {ev} }}")
         P.lists.append(out)
+        P.evidence[out] = ev
         return out
 
     def match_entity(self, c: Constraint, var: str, node_type: str, P: Params) -> str:
@@ -335,8 +452,22 @@ class CypherCompiler:
         hard = [c for c in constraints if c.required and not c.negate]
         counted = self.counted(constraints)
         node_conds = [f"{NODE}.{node.results_where}"] if node.results_where else []
-        node_conds += [self.cond(c, Ctx(NODE, target), P) for c in hard
-                       if not self._grouped(c) and c is not counted]
+        chains, chained = [], []
+        for c in hard:
+            if self._grouped(c) or c is counted:
+                continue
+            scope = self.scope_of(c)
+            if scope is not None and scope.reverse and self.anchored(c):
+                # A fact about the entity's related records that names entities (a nested plan, named
+                # schools or employers of its people): collect the qualifying keys (with how and how many)
+                # once, walking out from the named entities, then filter on them. Checking it per entity
+                # instead scans every entity's related records.
+                keys = self.precomputed(target, [c], P)
+                node_conds.append(f"{NODE}.{node.key} IN {keys}")
+                chains.append(f"head([e IN {P.evidence[keys]} WHERE e.key = {NODE}.{node.key}])")
+                chained.append(c)
+            else:
+                node_conds.append(self.cond(c, Ctx(NODE, target), P))
         groups = group([c for c in hard if self._grouped(c)], self._scope_name)
 
         n = len(groups)
@@ -364,8 +495,13 @@ class CypherCompiler:
             pattern = self.pattern(scope, NODE, ctx.link, ctx.far, label_near=i == 0)
             lines.append(f"MATCH {pattern}" + (f" WHERE {' AND '.join(conds)}" if conds else ""))
             agg = self._count(ctx.far, scope.far) if counted in g.constraints else ""
+            ev = self._evidence(scope, ctx)
+            nested = next((P.list_of[id(c)] for c in g.constraints if id(c) in P.list_of), None)
+            if nested:  # the related node qualified through a nested plan: say how, and how strongly
+                link = f"head([e IN {P.evidence[nested]} WHERE e.key = {ctx.far}.{self.node(scope.far).key}])"
+                ev = ev[:-1] + f", via: {link}.via, links: {link}.n}}"
             lines.append(f"WITH {NODE}{''.join(', ' + x for x in carried)}, "
-                         f"collect(DISTINCT {self._evidence(scope, ctx)})[..{EVIDENCE_PER_GROUP}] AS g{i}{agg}")
+                         f"collect(DISTINCT {ev})[..{EVIDENCE_PER_GROUP}] AS g{i}{agg}")
             if i == 0 and node_conds:
                 lines.append("WHERE " + " AND ".join(node_conds))
             carried.append(f"g{i}")
@@ -395,13 +531,19 @@ class CypherCompiler:
         lines.append(f"WITH {NODE}, [{', '.join(group_vars)}] AS groups{count}, {' + '.join(soft) or '0'} AS soft")
         prior = f"{NODE}.{node.prior}" if node.prior else "0.0"
         fact_map = f"{NODE}{{{', '.join('.' + f for f in facts)}}}" if facts else "{}"
-        lines.append(f"RETURN {NODE}.{node.key} AS id, {prior} AS prior, {fact_map} AS facts, groups{count}, soft "
-                     f"ORDER BY {'count_ DESC, ' if counted is not None else ''}soft DESC, prior DESC LIMIT {P(limit)}")
+        # With nested plans, more qualifying related records (more ex-Google founders) rank first, and ties
+        # are broken by key so the order (and P@k) doesn't depend on the query plan.
+        links = [f"reduce(t = 0, g IN groups | t + reduce(u = 0, j IN g | u + coalesce(j.links, 0)))"] if P.list_of else []
+        links += [f"reduce(t = 0, e IN [{', '.join(chains)}] | t + coalesce(e.n, 0))"] if chains else []
+        extra = (f", [{', '.join(chains)}] AS chain" if chains else "") + (f", {' + '.join(links)} AS links" if links else "")
+        lines.append(f"RETURN {NODE}.{node.key} AS id, {prior} AS prior, {fact_map} AS facts, groups{count}, soft{extra} "
+                     f"ORDER BY {'count_ DESC, ' if counted is not None else ''}soft DESC"
+                     f"{', links DESC' if links else ''}, prior DESC{', id' if links else ''} LIMIT {P(limit)}")
         if P.preludes:  # run first; every WITH carries their lists on
-            carry = "".join(", " + x for x in P.lists)
+            carry = "".join(", " + x for x in P.carried())
             lines = P.preludes + [f"WITH {NODE}{carry}{line[len('WITH ' + NODE):]}" if line.startswith(f"WITH {NODE}")
                                   else line for line in lines]
-        return Compiled("\n".join(lines), P.values, groups, facts)
+        return Compiled("\n".join(lines), P.values, groups, facts, chained)
 
     def _count(self, far: str, far_type: str) -> str:
         node = self.node(far_type)
