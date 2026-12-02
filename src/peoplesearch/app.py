@@ -121,8 +121,9 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
 
 
 def warm_graph_from_cache(pipeline: SearchPipeline, settings: Settings) -> int:
-    """Replay recent cached LLM plans against the graph (see ``core.warmup``); runs off the request path."""
+    """Replay recent cached LLM plans against the graph (see ``core.warmup``), before the API serves."""
     from .core.warmup import warm_graph
 
     plans = DiskCache(settings.api_cache_path, "llm_plans").recent_values(settings.graph_warmup_plans)
-    return warm_graph(pipeline.domain, plans, settings.max_graph_candidates, max_plans=settings.graph_warmup_plans)
+    return warm_graph(pipeline.domain, plans, settings.max_graph_candidates, max_plans=settings.graph_warmup_plans,
+                       budget_s=settings.graph_warmup_s)
