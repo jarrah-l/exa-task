@@ -51,7 +51,8 @@ Rules:
 - Prefer a field over text_query when one fits; text_query holds only what no field captures, phrased for semantic search (null if nothing is left).
 - temporal: current | past | former (used to, and no longer does) | any. "at X" is current; "former X", "used to", "left X" is former. A role is current unless the query says otherwise; "at X" puts role and employer in the same current job. "used to work at X" / "ex-X" make only the employer former; a role is former only when the query says so ("former CTOs").
 - aggregate: "count" on a countable field ranks results by how many of their related records satisfy it, most first (still requiring at least one). Use it only when the user asks for the most / how many / a ranking by number; otherwise omit it.
-- limit: the number of results the user asks for ("top 5"); otherwise null."""
+- limit: the number of results the user asks for ("top 5"); otherwise null.
+- A related entity described by its properties or its people rather than by name ("companies founded by X alumni", "people whose employer ...") is op "where" on a field that links to that entity type: the value is that entity's own plan, using that type's fields, nested as deep as the query goes. Prefer a direct field when one says the same thing."""
 
 
 def closed_values(spec: FieldSpec, domain: Domain) -> list[str] | None:
@@ -64,7 +65,7 @@ def closed_values(spec: FieldSpec, domain: Domain) -> list[str] | None:
 
 def _field_line(f: FieldSpec, domain: Domain) -> str:
     stats = (getattr(domain, "field_stats", None) or {}).get(f.name, {})
-    ops = "/".join(o.value for o in f.ops)
+    ops = "/".join(o.value for o in f.accepts)
     line = f"- {f.name} ({f.kind.value}; {ops}{'; temporal' if f.temporal else ''}): {f.description}."
     if f.kind is FieldKind.CLOSED:
         counts = stats.get("values") or {}
@@ -74,6 +75,8 @@ def _field_line(f: FieldSpec, domain: Domain) -> str:
         line += " Data: " + ", ".join(f"p{p} {stats[f'p{p}']:g}" for p in (10, 50, 90) if f"p{p}" in stats)
     elif f.example:
         line += f" Example: {f.example}"
+    if f.links:
+        line += f" Links {f.links}."
     if f.countable:
         line += " Countable."
     return line
@@ -86,7 +89,8 @@ def render_prompt(domain: Domain) -> str:
         "",
         'Schema: {"target": <entity type>, "constraints": [{"field", "op", "value", "temporal", '
         '"negate", "required", "aggregate"}], "text_query": <string or null>, "limit": <integer or null>}',
-        "Ops: in = exact values/names; match = phrases; range = [min, max]; similar = {\"name\", \"description\"}.",
+        "Ops: in = exact values/names; match = phrases; range = [min, max]; similar = {\"name\", \"description\"}; "
+        'where = {"constraints": [...], "text_query": ...}, a nested plan over the linked entity type.',
         "",
         "Entity types (target):",
     ]
@@ -174,8 +178,15 @@ def _for_target(spec: FieldSpec | None, target: str, catalog: FieldCatalog, plan
     return twins[0]
 
 
-def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str | None, parser: str) -> QueryPlan:
-    """Build a ``QueryPlan`` from untrusted JSON, keeping only what the catalog allows."""
+# Deepest nesting of "where" plans kept; anything deeper is dropped with a note.
+MAX_NESTING = 3
+
+
+def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str | None, parser: str,
+                  depth: int = 0) -> QueryPlan:
+    """Build a ``QueryPlan`` from untrusted JSON, keeping only what the catalog allows.
+
+    A "where" constraint's value is validated the same way, as a plan for the field's linked entity type."""
     catalog: FieldCatalog = domain.catalog
     tgt = target or raw.get("target")
     if tgt not in domain.entities:
@@ -189,9 +200,18 @@ def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str |
                 plan.notes.append(f"parser produced unsupported field {c.get('field')!r}; ignored")
                 continue
             op = Op(c.get("op") or spec.ops[0])
-            if op not in spec.ops:
+            if op not in spec.accepts:
                 op = spec.ops[0]
             temporal = Temporal(c.get("temporal") or "any") if spec.temporal else Temporal.ANY
+            if op is Op.WHERE:
+                sub = _nested(c.get("value"), spec, query, domain, parser, depth, plan)
+                if sub is None:
+                    continue
+                plan.constraints.append(Constraint(
+                    field=spec.name, op=op, value=[], where=sub, temporal=temporal,
+                    negate=bool(c.get("negate", False)), required=bool(c.get("required", True)),
+                    aggregate=_aggregate(c.get("aggregate"), spec, bool(c.get("negate", False)), plan)))
+                continue
             value = _coerce_value(op, c.get("value"))
             allowed = closed_values(spec, domain) if spec.kind is FieldKind.CLOSED else None
             if allowed and isinstance(value, list):
@@ -216,6 +236,23 @@ def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str |
         except (KeyError, ValueError, TypeError) as e:
             plan.notes.append(f"dropped malformed constraint {c!r}: {e}")
     return plan
+
+
+def _nested(value: Any, spec: FieldSpec, query: str, domain: Domain, parser: str, depth: int,
+            plan: QueryPlan) -> QueryPlan | None:
+    """The validated sub-plan of a "where" constraint, or None (with a note) if it is unusable."""
+    if depth + 1 > MAX_NESTING:
+        plan.notes.append(f"dropped {spec.name} nested deeper than {MAX_NESTING} levels")
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("where needs a nested plan object")
+    sub = validate_plan(value, query, domain, spec.links, parser, depth + 1)
+    plan.notes.extend(f"{spec.name}: {n}" for n in sub.notes)
+    sub.notes = []
+    if not sub.constraints and not sub.text_query:
+        plan.notes.append(f"dropped empty nested plan on {spec.name}")
+        return None
+    return sub
 
 
 class LLMParser:

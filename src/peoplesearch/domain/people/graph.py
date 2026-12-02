@@ -94,6 +94,8 @@ def _staff_match(c: Constraint, v: dict, P: _Params, person: str = "") -> tuple[
     ``person`` names the employee node, for queries that count or list them.
     """
     c_ = v["c"]
+    if c.field == "employee":
+        return _employee_match(c, c_, P, person or "m_")
     if c.field == "staff_past_employer":
         # Previously at the other company, and not merely a second current role there.
         other = _employer(c, {"c": "o_"}, P)
@@ -105,6 +107,28 @@ def _staff_match(c: Constraint, v: dict, P: _Params, person: str = "") -> tuple[
         founder = f" AND (w_.seniority = 'Founder' OR {_word_match('w_.title_norm', ['founder', 'co founder', 'cofounder'], P)})"
     return (f"({c_})<-[w_:WORKED_AT]-({person}:Person)-[:STUDIED_AT]->(s_:School)",
             f"w_.is_current{founder} AND {school}")
+
+
+def _employee_match(c: Constraint, company: str, P: _Params, person: str) -> tuple[str, str]:
+    """A person from the nested plan (``c.resolved``) holding a job at ``company``.
+
+    The nested plan's job-level facts that are not tied to another employer (seniority, function...) must
+    hold on that same job: "companies whose CTO studied at MIT" needs the CTO job to be at this company,
+    not elsewhere. Facts grouped with an employer of their own ("a former Airbnb product manager") stay on
+    that job. Which facts bind follows from the catalog (scope and links), not from field names.
+    """
+    v = {"p": person, "w": "w_", "c": company}
+    conds = [f"{person}.id IN {P(c.resolved or [])}"]
+    inner = [ic for ic in (c.where.constraints if c.where is not None else [])
+             if ic.required and not ic.negate and _scope_of(ic) == JOB]
+    for g in _group(inner):
+        if any(CATALOG.get(ic.field).links for ic in g.constraints):
+            continue
+        bound = [ic for ic in g.constraints if CATALOG.get(ic.field).kind is not FieldKind.TEXT]
+        if bound:
+            conds += [x for x in [_temporal(g.temporal, v)] + [CONDITIONS[ic.field](ic, v, P) for ic in bound] if x]
+    conds += [x for x in [_temporal(c.temporal, v)] if x]
+    return f"({company})<-[w_:WORKED_AT]-({person}:Person)", " AND ".join(conds)
 
 
 def _staff(c: Constraint, v: dict, P: _Params) -> str:
@@ -151,6 +175,7 @@ CONDITIONS: dict[str, Callable[[Constraint, dict, _Params], str]] = {
     "staff_past_employer": _staff,
     "staff_school": _staff,
     "founder_school": _staff,
+    "employee": _staff,
     "degree": lambda c, v, P: _word_match(f"{v['e']}.degree_norm", c.value, P),
     "graduation_year": lambda c, v, P: _range(f"{v['e']}.to_year", c.value, P),
     # Stored in months (the source data's unit); asked for in years.

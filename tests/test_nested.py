@@ -1,0 +1,110 @@
+"""Nested ("where") plans for multi-hop queries: validation, execution order, and Cypher."""
+
+import asyncio
+
+from peoplesearch.core.domain import Domain
+from peoplesearch.core.executor import Executor
+from peoplesearch.core.interfaces import GraphHit
+from peoplesearch.core.parsing import MAX_NESTING, render_prompt, validate_plan
+from peoplesearch.core.pipeline import SearchPipeline
+from peoplesearch.core.plan import Constraint, Op, QueryPlan, Temporal
+from peoplesearch.domain.people.catalog import CATALOG, COMPANY, ENTITIES, PERSON
+from peoplesearch.domain.people.gazetteer import Gazetteer
+from peoplesearch.domain.people.graph import compile_company_query, compile_person_query
+from peoplesearch.domain.people.prompts import EXAMPLES, GUIDANCE
+from peoplesearch.domain.people.resolver import PeopleResolver
+
+GAZ = Gazetteer(companies={"apple": [("9", 50)]}, schools={"mit": [("mit", 5)]}, places=set(), display={"9": "Apple"})
+
+
+def _domain(graph=None) -> Domain:
+    return Domain("t", CATALOG, ENTITIES, PERSON, graph=graph, text=None, fallback_parser=None,
+                  resolver=PeopleResolver(GAZ), llm_guidance=GUIDANCE, llm_examples=EXAMPLES)
+
+
+# "C-level executives at companies founded by ex-Apple employees"
+RAW = {"target": "person", "constraints": [
+    {"field": "seniority", "op": "in", "value": ["C-Level"], "temporal": "current", "required": True},
+    {"field": "employer", "op": "where", "temporal": "current", "value": {"constraints": [
+        {"field": "employee", "op": "where", "temporal": "any", "value": {"constraints": [
+            {"field": "seniority", "op": "in", "value": ["Founder"], "required": True},
+            {"field": "employer", "op": "in", "value": ["Apple"], "temporal": "former"},
+        ]}},
+    ]}},
+]}
+
+
+def test_validation_nests_plans_over_the_linked_type():
+    plan = validate_plan(RAW, "q", _domain(), None, "llm")
+    outer = plan.constraints[1]
+    assert outer.op is Op.WHERE and outer.where.target == COMPANY
+    inner = outer.where.constraints[0]
+    assert inner.field == "employee" and inner.where.target == PERSON
+    assert [c.field for c in inner.where.constraints] == ["seniority", "employer"]
+    assert inner.where.constraints[1].temporal is Temporal.FORMER
+
+
+def test_validation_rejects_where_on_unlinked_fields_and_too_deep_plans():
+    raw = {"constraints": [{"field": "location", "op": "where", "value": {"constraints": []}}]}
+    plan = validate_plan(raw, "q", _domain(), "person", "llm")
+    assert all(c.op is not Op.WHERE for c in plan.constraints)
+    deep = {"constraints": [{"field": "seniority", "op": "in", "value": ["C-Level"]}]}
+    for _ in range(MAX_NESTING + 1):
+        deep = {"constraints": [{"field": "employer", "op": "where", "value": {"constraints": [
+            {"field": "employee", "op": "where", "value": deep}]}}]}
+    plan = validate_plan(deep, "q", _domain(), "person", "llm")
+    assert any("nested deeper" in n for n in plan.notes)
+
+
+def test_prompt_offers_where_on_linking_fields_only():
+    prompt = render_prompt(_domain())
+    assert "- employer (entity; in/where; temporal)" in prompt and "- employee (entity; where; temporal)" in prompt
+    assert "- school (entity; in)" in prompt
+
+
+class RecordingGraph:
+    """Answers each graph query by target and records the constraints it was given."""
+
+    def __init__(self):
+        self.calls = []
+
+    def find(self, target, constraints, limit):
+        self.calls.append((target, constraints))
+        return [GraphHit({"person": "p1", "company": "c1"}[target])]
+
+
+def test_pipeline_runs_nested_plans_innermost_first():
+    graph = RecordingGraph()
+    domain = _domain(graph)
+    plan = validate_plan(RAW, "q", domain, None, "llm")
+    pipeline = SearchPipeline(domain, parser=None, executor=Executor(domain))
+    from peoplesearch.core.backends import Backends
+
+    resolved = asyncio.run(pipeline._resolve(plan, Backends()))
+    assert [t for t, _ in graph.calls] == ["person", "company"]  # founders first, then their companies
+    founders = graph.calls[0][1]
+    assert next(c for c in founders if c.field == "employer").resolved == ["9"]  # names still resolved
+    assert graph.calls[1][1][0].resolved == ["p1"]
+    assert resolved.constraints[1].resolved == ["c1"]
+
+
+def test_employee_link_binds_unanchored_job_facts_to_the_same_job():
+    founders = QueryPlan(query="q", target=PERSON, constraints=[
+        Constraint(field="seniority", op=Op.IN, value=["Founder"], temporal=Temporal.CURRENT),
+        Constraint(field="employer", op=Op.IN, value=["Apple"], resolved=["9"], temporal=Temporal.FORMER),
+        Constraint(field="function", op=Op.IN, value=["Product"], resolved=None, temporal=Temporal.FORMER),
+    ])
+    link = Constraint(field="employee", op=Op.WHERE, value=[], where=founders, resolved=["p1", "p2"])
+    cypher, params = compile_company_query([link], 10)
+    assert "(c)<-[w_:WORKED_AT]-(m_:Person)" in cypher
+    assert "w_.seniority IN" in cypher and ["Founder"] in params.values()
+    # The Apple job's own facts stay with that job (checked when the nested plan ran), not this one.
+    assert "w_.function" not in cypher and ["Product"] not in params.values()
+    assert ["p1", "p2"] in params.values()
+
+
+def test_person_employer_filters_on_nested_company_ids():
+    sub = QueryPlan(query="q", target=COMPANY, constraints=[Constraint(field="headcount", op=Op.RANGE, value=[1, 9])])
+    c = Constraint(field="employer", op=Op.WHERE, value=[], where=sub, resolved=["c1", "c2"], temporal=Temporal.CURRENT)
+    cypher, params, _ = compile_person_query([c], 10)
+    assert ".key IN" in cypher and ["c1", "c2"] in params.values()

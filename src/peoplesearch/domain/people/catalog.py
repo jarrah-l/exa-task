@@ -33,7 +33,7 @@ JOB, EDU, STAFF = "job", "education", "staff"
 CATALOG = FieldCatalog.of(
     # ---- person: employment (all fields in scope JOB must match the same position) ----
     FieldSpec("employer", Backend.GRAPH, "company the person works/worked at", (Op.IN,), (PERSON,),
-              scope=JOB, temporal=True, example='["Google"]', kind=FieldKind.ENTITY),
+              scope=JOB, temporal=True, example='["Google"]', kind=FieldKind.ENTITY, links=COMPANY),
     # The role is matched semantically (embeddings + BM25 over job and profile text), not by title
     # keywords, so "sales leader" finds "VP, Commercial Sales" without enumerating title variants.
     FieldSpec("title", Backend.TEXT, "the role/job the person does, as the user phrased it (matched semantically)",
@@ -65,7 +65,12 @@ CATALOG = FieldCatalog.of(
     FieldSpec("total_funding", Backend.GRAPH, "total funding raised in USD", (Op.RANGE,), (COMPANY,), example="[2000000, null]", kind=FieldKind.NUMBER),
     FieldSpec("revenue", Backend.GRAPH, "annual revenue in USD", (Op.RANGE,), (COMPANY,), kind=FieldKind.NUMBER),
     FieldSpec("company_location", Backend.GRAPH, "where the company is headquartered", (Op.MATCH,), (COMPANY,), kind=FieldKind.PLACE),
-    FieldSpec("company", Backend.GRAPH, "specific companies by name", (Op.IN,), (COMPANY,), kind=FieldKind.ENTITY),
+    FieldSpec("company", Backend.GRAPH, "specific companies by name", (Op.IN,), (COMPANY,), kind=FieldKind.ENTITY,
+              links=COMPANY),
+    # The company's people, described by a nested person plan ("companies whose CTO studied at MIT").
+    # The nested plan's job-level facts (seniority, function) must hold on the job at this company.
+    FieldSpec("employee", Backend.GRAPH, "the company's people (current or past)", (Op.WHERE,), (COMPANY,), scope=STAFF, temporal=True,
+              kind=FieldKind.ENTITY, links=PERSON),
     # Companies described through their people ("companies that hired ex-Uber engineers").
     FieldSpec("staff_past_employer", Backend.GRAPH,
               "a current employee previously worked at one of these companies", (Op.IN,), (COMPANY,),

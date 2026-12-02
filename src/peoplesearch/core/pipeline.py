@@ -19,6 +19,7 @@ from .catalog import FieldKind
 from .domain import Domain
 from .executor import Executor
 from .interfaces import QueryParser
+from .plan import Constraint, QueryPlan
 from .resolution import TagResolver
 from .results import SearchResponse
 from .routing import route
@@ -27,6 +28,9 @@ from .verify import Verifier, needs_verification
 
 # Below this share of entities having a value, a strict filter on the field gets an explanatory note.
 SPARSE_FIELD = 0.9
+# Most ids a nested plan passes up when it has a text part: semantic matches past this depth are mostly
+# noise, while a purely structural nested plan passes up everything the graph returns.
+NESTED_TEXT_LIMIT = 200
 
 
 class SearchPipeline:
@@ -88,9 +92,7 @@ class SearchPipeline:
         text_query = route(plan, self.domain.catalog, backends).text_query if prefetch else None
         if text_query:
             prefetch([text_query])
-        plan = self.domain.resolver.resolve(self.synonyms.expand(plan))
-        if self.tags:
-            plan = await run_in_threadpool(self.tags.resolve, plan)
+        plan = await self._resolve(plan, backends)
         if self.soft_tags:
             for c in plan.constraints:
                 spec = self.domain.catalog.get(c.field)
@@ -144,6 +146,29 @@ class SearchPipeline:
             notes=plan.notes + out.notes + notes,
             timings_ms=timings,
         )
+
+    async def _resolve(self, plan: QueryPlan, backends: Backends) -> QueryPlan:
+        """Attach data values and ids to the plan's constraints; nested ("where") plans are resolved and
+        executed first, innermost first, and their result ids become the linking constraint's ``resolved``."""
+        for c in plan.constraints:
+            if c.where is not None:
+                c.where = await self._resolve(c.where, backends)
+                c.resolved = await self._run_nested(c, backends)
+        plan = self.domain.resolver.resolve(self.synonyms.expand(plan))
+        if self.tags:
+            plan = await run_in_threadpool(self.tags.resolve, plan)
+        return plan
+
+    async def _run_nested(self, c: Constraint, backends: Backends) -> list[str]:
+        """Ids of the entities satisfying ``c.where`` (a resolved plan), for the outer graph query."""
+        sub = c.where
+        ex = route(sub, self.domain.catalog, backends)
+        limit = NESTED_TEXT_LIMIT if ex.text_query else self.executor.max_graph_candidates
+        retrieval = await run_in_threadpool(self.executor.retrieve, ex, limit)
+        ids = [f.id for f in retrieval.fused]
+        trace.record("nested", field=c.field, target=sub.target, plan=sub.model_dump(mode="json"),
+                     route=ex.route, total=len(ids), ids=ids[:20])
+        return ids
 
     def _coverage_notes(self, plan) -> list[str]:
         notes = []

@@ -9,7 +9,7 @@ GUIDANCE = """\
 Notes:
 - employer/company/school values are names as a user would write them ("Google", "Stanford University").
 - title is the role as the user phrased it, one short phrase, matched semantically; seniority and function refine it.
-- Companies described by their people use staff_past_employer, staff_school or founder_school; "hired from X" describes their staff.
+- Companies described by their people use staff_past_employer, staff_school or founder_school; "hired from X" describes their staff. People described by several facts or by their role there: employee with a nested person plan.
 - "companies like X" is similar_company with X's name and a short description of what X does."""
 
 EXAMPLES: list[tuple[str, dict]] = [
@@ -48,5 +48,22 @@ EXAMPLES: list[tuple[str, dict]] = [
         ],
         "text_query": None,
         "limit": 10,
+    }),
+    ("designers at companies that employ a former Airbnb product manager", {
+        "target": "person",
+        "constraints": [
+            {"field": "title", "op": "match", "value": ["designer"], "temporal": "current", "required": True},
+            {"field": "employer", "op": "where", "temporal": "current", "required": True, "value": {
+                "constraints": [
+                    {"field": "employee", "op": "where", "temporal": "current", "required": True, "value": {
+                        "constraints": [
+                            {"field": "function", "op": "in", "value": ["Product"], "temporal": "former",
+                             "required": True},
+                            {"field": "employer", "op": "in", "value": ["Airbnb"], "temporal": "former",
+                             "required": True},
+                        ]}},
+                ]}},
+        ],
+        "text_query": None,
     }),
 ]
