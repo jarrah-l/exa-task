@@ -383,6 +383,20 @@ class Labeller:
                 "pool_size": len(ids), "screened_in": len(candidates)}
 
 
+def stratified_subset(queries: list[dict], n: int) -> list[dict]:
+    """A fixed, even spread over query types: round-robin across types, each type in hashed-id order."""
+    import hashlib
+    groups = {}
+    for q in sorted(queries, key=lambda q: hashlib.sha1(q["query_id"].encode()).hexdigest()):
+        groups.setdefault((q.get("query_types") or [q.get("category")])[0], []).append(q)
+    picked, lists = [], list(groups.values())
+    while len(picked) < n and any(lists):
+        for group in lists:
+            if group and len(picked) < n:
+                picked.append(group.pop(0))
+    return picked
+
+
 def needs_label(q: dict) -> bool:
     return q.get("truth") == "llm_pending" or (q["source"].startswith("sample") and not q.get("complete"))
 
@@ -434,6 +448,8 @@ def main():
     parser.add_argument("--screen-batch", type=int, default=SCREEN_BATCH, help="records per screening call")
     parser.add_argument("--screen-card", choices=["full", "short"], default="full",
                         help="full = the same record the judge sees; short = a ~180-token summary (cheaper, lower recall)")
+    parser.add_argument("--stratified", type=int, help="label only this many queries, spread evenly over query types "
+                        "(query_types[0] or category) and split; the rest stay unlabelled")
     parser.add_argument("--parallel-queries", type=int, default=4)
     parser.add_argument("--max-usd", type=float, help="stop once this much has been spent")
     parser.add_argument("--limit", type=int, help="label at most this many queries per set (for trying it out)")
@@ -452,6 +468,8 @@ def main():
     for set_path in args.sets:
         queries = load_jsonl(set_path)
         todo = [q for q in queries if needs_label(q)][:args.limit]
+        if args.stratified:
+            todo = stratified_subset(todo, args.stratified)
         print(f"\n{set_path}: {len(todo)} queries to label")
         if args.dry_run:
             pools = [len(labeller.pool(q)) for q in todo]
