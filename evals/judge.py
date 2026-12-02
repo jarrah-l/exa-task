@@ -34,7 +34,7 @@ from run_eval import load_jsonl
 
 HERE = Path(__file__).parent
 PROVIDERS = {
-    "openrouter": (os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/") + "/chat/completions", "OPENROUTER_API_KEY", "openai/gpt-5-mini"),
+    "openrouter": ("https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY", "openai/gpt-5-mini"),
     "openai": ("https://api.openai.com/v1/chat/completions", "OPENAI_API_KEY", "gpt-5-mini"),
 }
 
