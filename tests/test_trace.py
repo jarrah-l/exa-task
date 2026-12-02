@@ -99,3 +99,17 @@ def test_single_mode_traces_one_list(pipeline):
     resp = asyncio.run(pipeline.search("distributed systems", k=5, backends=Backends.parse("lexical"), debug=True))
     text = next(e for e in resp.trace if e["stage"] == "text")
     assert list(text["lists"]) == ["lexical"]
+
+
+def test_warm_up_loads_vocabularies_and_runs_a_search(pipeline):
+    class Vocab:
+        loaded = False
+
+        @property
+        def available(self):
+            Vocab.loaded = True
+            return True
+
+    pipeline.domain.vocabs = {"tags": Vocab()}
+    asyncio.run(pipeline.warm_up())
+    assert Vocab.loaded

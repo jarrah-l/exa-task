@@ -7,6 +7,7 @@ answer-synthesis (RAG) stage needs: it can consume a response and cite the evide
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from contextlib import nullcontext
 from dataclasses import replace
@@ -26,6 +27,8 @@ from .results import RerankInfo, SearchResponse
 from .routing import route
 from .synonyms import Synonyms
 from .verify import RerankOverrides, Verifier, needs_verification
+
+log = logging.getLogger(__name__)
 
 # Below this share of entities having a value, a strict filter on the field gets an explanatory note.
 SPARSE_FIELD = 0.9
@@ -63,6 +66,17 @@ class SearchPipeline:
         # runs while the LLM parses; retrieval uses it unless the plan scopes text search further.
         self.speculative = speculative
         self.synonyms = synonyms or Synonyms()  # equivalent names supplied as data (renames, nicknames)
+
+    async def warm_up(self) -> None:
+        """Pay the one-off costs before the first user query does: loading the value vocabularies
+        (hundreds of MB of vectors), and opening the store and API connections with a real search."""
+        for vocab in self.domain.vocabs.values():
+            await run_in_threadpool(lambda v=vocab: v.available)
+        try:
+            for target in self.domain.entities:
+                await self.search("warm up", k=1, target=target, verify=False)
+        except Exception as e:  # noqa: BLE001 - a failed warm-up only means a slower first query
+            log.warning("warm-up search failed: %s", e)
 
     async def search(
         self, query: str, k: int = 25, target: str | None = None, backends: Backends | None = None,

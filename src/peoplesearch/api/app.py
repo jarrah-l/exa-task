@@ -26,6 +26,7 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     state["pipeline"] = build_pipeline(settings)
     state["settings"] = settings
+    await state["pipeline"].warm_up()
     yield
     state.clear()
 

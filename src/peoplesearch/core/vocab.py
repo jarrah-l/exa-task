@@ -68,7 +68,9 @@ class VocabIndex:
                 return
             try:
                 rows = json.loads(self._values_file.read_text())
-                vectors = np.load(self._vectors_file).astype(np.float32, copy=False)
+                # Memory-mapped: a large vocabulary is hundreds of MB, and mapped pages are reclaimable
+                # page cache shared across processes instead of private heap.
+                vectors = np.load(self._vectors_file, mmap_mode="r").astype(np.float32, copy=False)
                 if vectors.ndim != 2 or len(rows) != len(vectors):
                     raise ValueError(f"{len(rows)} values but vectors of shape {vectors.shape}")
                 self._values = [r["value"] for r in rows]
