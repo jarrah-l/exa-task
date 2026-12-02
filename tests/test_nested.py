@@ -165,3 +165,14 @@ def test_nested_plans_with_any_text_fact_are_executed_not_inlined():
         Constraint(field="title", op=Op.MATCH, value=["engineer"], required=False),
     ])
     assert not PeopleGraph(None).inlines(Constraint(field="employee", op=Op.WHERE, value=[], where=sub))
+
+
+def test_nested_results_carry_the_chain_and_rank_by_link_count():
+    plan = validate_plan(RAW, "q", _domain(), None, "llm")
+    plan.constraints[1].where.constraints[0].where.constraints[1].resolved = ["9"]
+    cypher, _, _ = compile_person_query(plan.constraints, 10)
+    assert "via: head([e IN kv_" in cypher and "links DESC" in cypher and "<- " in cypher
+    company = validate_plan(RAW["constraints"][1]["value"] | {"target": "company"}, "q", _domain(), "company", "llm")
+    company.constraints[0].where.constraints[1].resolved = ["9"]
+    cypher, _ = compile_company_query(company.constraints, 10)
+    assert "AS chain" in cypher and "links DESC" in cypher
