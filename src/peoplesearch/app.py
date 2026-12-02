@@ -96,7 +96,7 @@ def make_value_embedder(settings: Settings):
 
 def build_pipeline(settings: Settings) -> SearchPipeline:
     neo4j, text = make_stores(settings)
-    domain = build_domain(neo4j, text, settings.index_dir)
+    domain = build_domain(neo4j, text, settings.index_dir, rich_cards=settings.verify_rich_cards)
     def warm_text_query(plan) -> None:
         text_query = route(plan, domain.catalog).text_query
         if text_query:

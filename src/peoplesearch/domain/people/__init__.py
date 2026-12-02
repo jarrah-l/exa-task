@@ -22,7 +22,8 @@ from .text_filters import scoped_text_filter
 GAZETTEER_FILE = "gazetteer.json"
 
 
-def build_domain(neo4j: Neo4jClient, text: TextStore, index_dir: Path) -> Domain:
+def build_domain(neo4j: Neo4jClient, text: TextStore, index_dir: Path, rich_cards: bool = False) -> Domain:
+    """``rich_cards``: reranker cards also carry the profile summary / company description (see cards.py)."""
     gaz = Gazetteer.load(index_dir / GAZETTEER_FILE)
     graph = PeopleGraph(neo4j)
     return Domain(
@@ -41,5 +42,5 @@ def build_domain(neo4j: Neo4jClient, text: TextStore, index_dir: Path) -> Domain
         vocabs={name: VocabIndex.for_index_dir(index_dir, name) for name in sorted(
             {f.vocab for f in CATALOG if f.vocab})},
         field_stats=coverage.load_stats(index_dir),
-        cards=CardRenderer(graph, text),
+        cards=CardRenderer(graph, text) if rich_cards else None,
     )
