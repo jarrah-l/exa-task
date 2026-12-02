@@ -9,8 +9,8 @@ solvability step gives to the LLM, so it can tell which query constraints the re
 Nothing here knows about people or companies. Point it at any JSONL files.
 
 Usage (from evals/):
-  python solvability/profile_corpus.py --corpus person=$D/people_sf_5k.jsonl company=$D/companies_sf_5k.jsonl \\
-      --out solvability/corpus_profile.md
+  python solvability/profile_corpus.py --compact --corpus person=$D/people_sf_5k.jsonl company=$D/companies_sf_5k.jsonl \\
+      --out solvability/corpus_profile.compact.md
 """
 
 from __future__ import annotations  # the Mac runs Python 3.9
