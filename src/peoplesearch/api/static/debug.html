@@ -267,13 +267,13 @@ function planBox(title, plan, meta, chosen) {
 }
 
 function parsing(r) {
-  const rules = first(r, "parse.rules");
+  const rules = first(r, "parse.fallback");
   const llm = first(r, "parse.llm");
   if (!rules) return "";
   const llmMeta = llm ? `${llm.status}${llm.ms != null ? `, ${llm.ms} ms` : ""}` : "no trace";
   const llmUsed = llm?.status === "used";
   return `<section><h2>1 · Query understanding <small>both parsers run in parallel; the LLM plan wins if it arrives before the deadline</small></h2><div class="body grid2">
-    ${planBox("Rule parser", rules.plan, `${rules.ms ?? "?"} ms`, !llmUsed)}
+    ${planBox("Fallback (whole query as text)", rules.plan, `${rules.ms ?? "?"} ms`, !llmUsed)}
     ${planBox("LLM parser", llm?.plan, llm?.plan ? llmMeta : `${llmMeta}${llm?.error ? `: ${llm.error}` : ""}${llm?.hint ? ` (${llm.hint})` : ""}`, llmUsed)}
   </div></section>`;
 }

@@ -41,13 +41,16 @@ class HttpSearcher:
         self.send_type = send_type
         self.timeout = timeout
 
-    def search(self, query: str, k: int, entity_type: str | None = None) -> list[Result]:
+    def search(self, query: str, k: int, entity_type: str | None = None, meta: dict | None = None) -> list[Result]:
+        """``meta``, if given, receives the service's stage timings and rerank report, for summaries."""
         params = {"q": query, "k": k, **self.extra_params}
         if self.send_type and entity_type:
             params["type"] = entity_type
         url = f"{self.endpoint}?{urllib.parse.urlencode(params)}"
         with urllib.request.urlopen(url, timeout=self.timeout) as response:
             body = json.load(response)
+        if meta is not None:
+            meta.update(timings_ms=body.get("timings_ms") or {}, rerank=body.get("rerank"))
         results = []
         for r in body.get("results", []):
             person_id = r.get("id", r.get("person_id"))
@@ -126,11 +129,13 @@ def tokenize(text: str) -> list[str]:
     return [t for t in re.findall(r"[a-z0-9]+", text.lower()) if t not in STOPWORDS]
 
 
-def timed_search(searcher, query: str, k: int, entity_type: str) -> tuple[list[Result], float, str | None]:
-    """Run one search, returning (results, latency in ms, error message or None)."""
+def timed_search(searcher, query: str, k: int, entity_type: str,
+                 meta: dict | None = None) -> tuple[list[Result], float, str | None]:
+    """Run one search, returning (results, latency in ms, error message or None). ``meta`` is passed to
+    searchers that report service details (HttpSearcher)."""
     start = time.perf_counter()
     try:
-        results = searcher.search(query, k, entity_type)
+        results = searcher.search(query, k, entity_type, meta) if meta is not None else searcher.search(query, k, entity_type)
         error = None
     except Exception as e:  # a failed query is scored as returning nothing, and reported
         results, error = [], f"{type(e).__name__}: {e}"

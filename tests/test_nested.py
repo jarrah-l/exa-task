@@ -19,7 +19,7 @@ GAZ = Gazetteer(companies={"apple": [("9", 50)]}, schools={"mit": [("mit", 5)]},
 
 
 def _domain(graph=None) -> Domain:
-    return Domain("t", CATALOG, ENTITIES, PERSON, graph=graph, text=None, fallback_parser=None,
+    return Domain("t", CATALOG, ENTITIES, PERSON, graph=graph, text=None,
                   resolver=PeopleResolver(GAZ), llm_guidance=PROMPT.guidance, llm_examples=PROMPT.examples,
                   llm_kind_notes=PROMPT.kind_notes)
 
