@@ -12,12 +12,18 @@ from peoplesearch.core.backends import Backends
 from peoplesearch.core.executor import Executor
 from peoplesearch.core.parsing import LLMParser, SpeculativeParser
 from peoplesearch.core.pipeline import SearchPipeline
+from peoplesearch.core.ranking import RankWeights
+from peoplesearch.core.target import TargetChooser
+from peoplesearch.core.resolution import TagResolver
 from peoplesearch.core.routing import route
 from peoplesearch.domain.people import build_domain
+from peoplesearch.core.synonyms import Synonyms
 from peoplesearch.infra.disk_cache import DiskCache
 from peoplesearch.infra.embedders import make_embedder
 from peoplesearch.infra.lance_store import LanceTextStore
+from peoplesearch.core.verify import Verifier
 from peoplesearch.infra.neo4j_client import Neo4jClient
+from peoplesearch.infra.reranker import OpenRouterReranker
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +53,28 @@ def make_llm_parser(settings: Settings, domain) -> LLMParser | None:
                      disk_cache=DiskCache(settings.api_cache_path, "llm_plans"))
 
 
+def make_verifier(settings: Settings) -> Verifier | None:
+    """Built even when verification is off by default, so requests can opt in with ``?verify=true``."""
+    key = settings.resolved_llm_key()
+    if not key:
+        return None
+    reranker = OpenRouterReranker(settings.verify_model, key, settings.llm_base_url)
+    return Verifier(reranker, settings.verify_depth, settings.verify_weight)
+
+
+def make_value_embedder(settings: Settings):
+    """The in-process value-linking model, or None when not configured or not installed."""
+    if not settings.value_embedder_dir:
+        return None
+    try:
+        from .infra.local_embedder import OnnxEmbedder
+
+        return OnnxEmbedder(settings.value_embedder_dir, settings.value_embedder_pooling)
+    except (ImportError, OSError) as e:
+        log.warning("value embedder unavailable, hints use word matches only: %s", e)
+        return None
+
+
 def build_pipeline(settings: Settings) -> SearchPipeline:
     neo4j, text = make_stores(settings)
     domain = build_domain(neo4j, text, settings.index_dir)
@@ -55,7 +83,16 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
         if text_query:
             domain.text.prefetch([text_query])
 
-    parser = SpeculativeParser(domain.rule_parser, make_llm_parser(settings, domain), settings.llm_deadline_ms,
-                               on_fast_plan=warm_text_query)
-    executor = Executor(domain, max_graph_candidates=settings.max_graph_candidates)
-    return SearchPipeline(domain, parser, executor, Backends.parse(settings.backends))
+    chooser = TargetChooser({e.name: e.description for e in domain.entities.values()}, domain.text.embed_queries)
+    parser = SpeculativeParser(domain.fallback_parser, make_llm_parser(settings, domain), settings.llm_deadline_ms,
+                               on_fast_plan=warm_text_query, choose_target=chooser.choose)
+    executor = Executor(domain, max_graph_candidates=settings.max_graph_candidates,
+                        weights=RankWeights(soft_match=settings.soft_match_weight))
+    local = make_value_embedder(settings)
+    tags = TagResolver(domain.catalog, domain.vocabs, domain.text.embed_queries, settings.tag_tau, settings.tag_limit,
+                       local_embed=local.embed if local else None, hint_neighbours=settings.hint_neighbours,
+                       sibling_share=settings.tag_sibling_share, max_share=settings.tag_max_share)
+    return SearchPipeline(domain, parser, executor, Backends.parse(settings.backends), tags,
+                          verifier=make_verifier(settings), verify_default=settings.verify_enabled,
+                          total_deadline_ms=settings.total_deadline_ms, hints_default=settings.vocab_hints,
+                          synonyms=Synonyms.load(settings.synonyms_path), vector_from_query=settings.vector_from_query, speculative=settings.speculative_text)

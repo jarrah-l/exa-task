@@ -1,8 +1,9 @@
 """Graph model for people and companies on Neo4j: schema, bulk load, and constraint → Cypher compilation.
 
 Schema
-    (:Person {id, name, headline, title, company, seniority, function, location, location_norm, prior})
-    (:Company {key, name, name_norm, aliases, industry, industry_norm, categories, employees, founded_year,
+    (:Person {id, name, headline, title, company, seniority, function, location, location_norm,
+             total_months, prior})
+    (:Company {key, name, name_norm, aliases, industry, industry_norm, categories, tags, employees, founded_year,
                total_funding, revenue, is_public, location_norm, in_corpus, prior})
     (:School {key, name})
     (:Person)-[:WORKED_AT {title, title_norm, seniority, function, from_year, to_year, is_current, months}]->(:Company)
@@ -20,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Sequence
 
 from peoplesearch.core import trace
+from peoplesearch.core.catalog import FieldKind
 from peoplesearch.core.interfaces import GraphHit
 from peoplesearch.core.plan import Constraint, Op, Temporal
 from peoplesearch.core.results import Evidence
@@ -69,10 +71,17 @@ def _employer(c: Constraint, v: dict, P: _Params) -> str:
 
 
 def _industry(c: Constraint, v: dict, P: _Params) -> str:
+    if c.resolved:  # exact match on corpus tag values chosen by embedding nearest neighbour
+        return f"any(t IN {v['c']}.tags WHERE t IN {P(c.resolved)})"
     terms = P(_terms(c.value))
     node = v["c"]
     return (f"(any(t IN {terms} WHERE {node}.industry_norm CONTAINS (' ' + t)) "
             f"OR any(t IN {terms} WHERE any(k IN {node}.categories WHERE k CONTAINS t)))")
+
+
+def _is_tags(c: Constraint) -> bool:
+    spec = CATALOG.get(c.field)
+    return spec is not None and spec.kind is FieldKind.TAGS
 
 
 def _school(c: Constraint, v: dict, P: _Params) -> str:
@@ -144,6 +153,9 @@ CONDITIONS: dict[str, Callable[[Constraint, dict, _Params], str]] = {
     "founder_school": _staff,
     "degree": lambda c, v, P: _word_match(f"{v['e']}.degree_norm", c.value, P),
     "graduation_year": lambda c, v, P: _range(f"{v['e']}.to_year", c.value, P),
+    # Stored in months (the source data's unit); asked for in years.
+    "years_experience": lambda c, v, P: _range(f"{v['p']}.total_months",
+                                               [None if y is None else y * 12 for y in c.value], P),
     "location": lambda c, v, P: f"any(t IN {P(_terms(c.value))} WHERE {v['p']}.location_norm CONTAINS t)",
     "company_location": lambda c, v, P: f"any(t IN {P(_terms(c.value))} WHERE {v['c']}.location_norm CONTAINS t)",
 }
@@ -246,7 +258,8 @@ def compile_person_query(constraints: Sequence[Constraint], limit: int) -> tuple
 
     # Anchor the query on the most selective group (one naming specific entities), so Neo4j starts
     # from an index seek on those companies/schools instead of scanning every person.
-    groups.sort(key=lambda g: not any(c.resolved for c in g.constraints))
+    # (Resolved tag lists are not index seeks, so they don't anchor.)
+    groups.sort(key=lambda g: not any(c.resolved and not _is_tags(c) for c in g.constraints))
     counted = _counted(constraints)
     lines: list[str] = []
     carried: list[str] = []
@@ -318,6 +331,49 @@ def _money(x: float) -> str:
     return f"${x / 1e9:.1f}B" if x >= 1e9 else f"${x / 1e6:.0f}M" if x >= 1e6 else f"${x:,.0f}"
 
 
+# Longest evidence card handed to the verifier, in characters.
+CARD_CHARS = 600
+PAST_JOBS_SHOWN = 3
+COMPANY_TAGS_SHOWN = 8
+
+
+def _job_line(job: dict) -> str:
+    when = f"{job.get('from') or '?'}-{'now' if job.get('current') else (job.get('to') or '?')}"
+    industry = f" ({job['industry']})" if job.get("industry") else ""
+    return f"{'Current' if job.get('current') else 'Past'}: {job.get('title') or '?'} at {job.get('company') or '?'}" \
+           f"{industry} ({when})"
+
+
+def person_card(row: dict) -> str:
+    """Plain-text facts about a person: headline, experience, current jobs, recent past jobs, schools."""
+    p = row["person"]
+    jobs = [j for j in row["jobs"] if j.get("title") or j.get("company")]
+    current = [j for j in jobs if j.get("current")]
+    past = sorted((j for j in jobs if not j.get("current")),
+                  key=lambda j: (j.get("to") or 0, j.get("from") or 0), reverse=True)[:PAST_JOBS_SHOWN]
+    lines = [p.get("name") or "", p.get("headline") or ""]
+    if p.get("total_months"):
+        lines.append(f"{p['total_months'] / 12:.0f} years of experience")
+    lines += [_job_line(j) for j in current + past]
+    schools = [f"{s['school']} ({s['degree']})" if s.get("degree") else s["school"]
+               for s in row["schools"] if s.get("school")]
+    if schools:
+        lines.append("Education: " + "; ".join(schools[:3]))
+    return "\n".join(line for line in lines if line)[:CARD_CHARS]
+
+
+def company_card(c: dict) -> str:
+    """Plain-text facts about a company: industry, tags, size and age."""
+    facts = [c.get("name") or "", c.get("industry") or ""]
+    if c.get("categories"):
+        facts.append("Tags: " + ", ".join(c["categories"][:COMPANY_TAGS_SHOWN]))
+    if c.get("employees") or c.get("size_range"):
+        facts.append(f"Headcount: {c.get('employees') or c['size_range']}")
+    if c.get("founded_year"):
+        facts.append(f"Founded {c['founded_year']}")
+    return "\n".join(f for f in facts if f)[:CARD_CHARS]
+
+
 # --------------------------------------------------------------------------- store
 
 class PeopleGraph:
@@ -385,6 +441,29 @@ class PeopleGraph:
                 "MATCH (p:Person) WHERE p.id IN $ids RETURN p.id AS id, "
                 "p{.name, .headline, .title, .company, .location, .linkedin_url, .duplicate_ids} AS card", ids=list(ids))
         return {r["id"]: r["card"] for r in rows}
+
+    def cards(self, target: str, ids: Sequence[str]) -> dict[str, str]:
+        """One evidence card per id (see ``person_card``/``company_card``), fetched in a single query.
+
+        Company descriptions are not stored in the graph, so company cards carry structured facts only.
+        """
+        if not ids:
+            return {}
+        if target == COMPANY:
+            rows = self.db.read(
+                "MATCH (c:Company) WHERE c.key IN $ids "
+                "RETURN c.key AS id, c{.name, .industry, .categories, .employees, .size_range, .founded_year} AS card",
+                ids=list(ids))
+            return {r["id"]: company_card(r["card"]) for r in rows}
+        rows = self.db.read(
+            "MATCH (p:Person) WHERE p.id IN $ids "
+            "OPTIONAL MATCH (p)-[w:WORKED_AT]->(c:Company) "
+            "WITH p, collect({title: w.title, company: c.name, industry: c.industry, from: w.from_year, "
+            "to: w.to_year, current: w.is_current}) AS jobs "
+            "OPTIONAL MATCH (p)-[e:STUDIED_AT]->(s:School) "
+            "RETURN p.id AS id, p{.name, .headline, .total_months} AS person, jobs, "
+            "collect({school: s.name, degree: e.degree}) AS schools", ids=list(ids))
+        return {r["id"]: person_card(r) for r in rows}
 
     # ---- write ----
 

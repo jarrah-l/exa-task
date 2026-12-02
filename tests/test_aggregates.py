@@ -9,34 +9,11 @@ from peoplesearch.domain.people.catalog import CATALOG, ENTITIES
 from peoplesearch.domain.people.gazetteer import Gazetteer
 from peoplesearch.domain.people.graph import compile_company_query
 from peoplesearch.domain.people.prompts import EXAMPLES, GUIDANCE
-from peoplesearch.domain.people.rule_parser import RuleParser
-
-PARSER = RuleParser(Gazetteer(companies={"google": [("1", 20)], "meta": [("7", 50)], "hired": [("9", 1)]}, schools={}, places=set(),
-                              display={"1": "Google", "7": "Meta"}))
 
 
 def _domain() -> Domain:
-    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, rule_parser=None, resolver=None,
+    return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, fallback_parser=None, resolver=None,
                   llm_guidance=GUIDANCE, llm_examples=EXAMPLES)
-
-
-def test_rules_parse_most_hires_as_a_counted_staff_constraint():
-    plan = PARSER.parse_sync("companies that hire the most from meta")
-    [c] = plan.constraints
-    assert plan.target == "company" and c.field == "staff_past_employer" and c.resolved == ["7"]
-    assert c.aggregate is Aggregate.COUNT and c.required
-    assert plan.text_query is None and plan.limit is None
-
-
-def test_rules_parse_top_n():
-    plan = PARSER.parse_sync("top 5 companies hiring from google")
-    assert plan.constraints[0].aggregate is Aggregate.COUNT and plan.limit == 5
-
-
-def test_no_count_without_a_superlative():
-    plan = PARSER.parse_sync("companies that hired people from google")
-    [c] = plan.constraints  # "hired" is a company name in the data, but here it is the verb
-    assert c.field == "staff_past_employer" and c.resolved == ["1"] and c.aggregate is None
 
 
 def test_validation_keeps_aggregates_only_on_countable_fields():
@@ -54,7 +31,7 @@ def test_validation_keeps_aggregates_only_on_countable_fields():
 
 def test_prompt_explains_aggregates():
     prompt = render_prompt(_domain())
-    assert '"aggregate"' in prompt and "Countable (scope staff)" in prompt
+    assert '"aggregate"' in prompt and "Countable." in prompt
 
 
 def test_counted_company_cypher_aggregates_people():
@@ -86,11 +63,6 @@ def test_counted_person_cypher_counts_distinct_employers():
           Constraint(field="location", op=Op.MATCH, value=["san francisco"])]
     cypher, _, _ = compile_person_query(cs, 10)
     assert "count(DISTINCT c0.name) AS n" in cypher and "ORDER BY n DESC" in cypher
-
-
-def test_rules_leave_most_in_person_queries_alone():
-    plan = PARSER.parse_sync("most senior engineers at google")
-    assert all(c.aggregate is None for c in plan.constraints)
 
 
 def test_with_text_the_text_query_decides_who_qualifies_and_count_orders():

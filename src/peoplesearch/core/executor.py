@@ -13,7 +13,7 @@ from .catalog import FieldCatalog
 from .domain import Domain
 from .interfaces import GraphHit, TextHit
 from .plan import Constraint, Op
-from .ranking import RankWeights, fuse
+from .ranking import Fused, RankWeights, fuse
 from .results import Evidence, Result
 from .routing import ExecutionPlan
 from .text import make_snippet
@@ -23,6 +23,15 @@ from .text import make_snippet
 TEXT_OVERFETCH = 8
 # Longest ranked lists kept in a debug trace; deeper ranks rarely matter and bloat the payload.
 TRACE_DEPTH = 200
+
+
+@dataclass
+class Retrieval:
+    """Fused candidates, best first, before the cut to k (so a verifier can rescore them)."""
+
+    fused: list[Fused]
+    notes: list[str] = field(default_factory=list)
+    timings_ms: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -57,18 +66,42 @@ class Executor:
         self.weights = weights
 
     def run(self, ex: ExecutionPlan, k: int) -> ExecutionResult:
+        """Retrieve and finish in one go (no verification)."""
+        return self.finish(ex, self.retrieve(ex, k), k)
+
+    def speculate(self, query: str, targets: list[str], depth: int, mode: str | None = "hybrid") -> dict[str, list[TextHit]]:
+        """Text search on the raw query for each possible target, run while the parser is still working.
+
+        ``retrieve`` uses these hits in place of its own text search when the plan's text search would
+        be scoped no further than by graph candidates (see ``_from_pool``).
+        """
+        if mode is None:
+            return {}
+        pools = {}
+        for name in targets:
+            entity = self.domain.entity(name)
+            pools[name] = self.domain.text.search(entity.collection, query, limit=depth * TEXT_OVERFETCH,
+                                                  where=entity.text_where, mode=mode)
+        return pools
+
+    def retrieve(self, ex: ExecutionPlan, k: int, depth: int = 0,
+                 pool: list[TextHit] | None = None) -> Retrieval:
+        """Run expansions, graph and text search and fuse. Keeps ``max(k, depth)`` candidates.
+
+        ``pool`` is a speculative raw-query text search for this target (``speculate``)."""
+        keep = max(k, depth)
         timer = _Timer()
         notes = list(ex.notes)
         entity = self.domain.entity(ex.target)
         # Embed the text query while expansion and the graph query run (matters for API embedders).
         if ex.text_query and ex.text_mode in ("hybrid", "vector"):
-            self.domain.text.prefetch([ex.text_query])
+            self.domain.text.prefetch([ex.vector_text or ex.text_query])
 
         with timer("expand"):
             graph_constraints = list(ex.graph) + [self._expand(c, ex, notes) for c in ex.expansions]
         if not graph_constraints and not ex.text_query:
             notes.append("Nothing in the query can be served by the enabled backends.")
-            return ExecutionResult([], notes, timer.timings)
+            return Retrieval([], notes, timer.timings)
 
         graph_hits: list[GraphHit] | None = None
         # With only soft constraints the graph cannot filter, only boost; text then picks candidates.
@@ -81,21 +114,28 @@ class Executor:
                          lists={"graph": [_graph_hit(g) for g in graph_hits[:TRACE_DEPTH]]})
             if not graph_hits and graph_filters:
                 notes.append("No matches for the required constraints.")
-                return ExecutionResult([], notes, timer.timings)
+                return Retrieval([], notes, timer.timings)
         if not graph_filters and not ex.text_query and graph_constraints:
             graph_filters = True  # nothing else to rank by
 
         text_hits: list[TextHit] | None = None
-        if ex.text_query:
+        restrict = [g.id for g in graph_hits] if graph_hits is not None and graph_filters else None
+        scoped = (self.domain.scoped_text_filter(ex.target, ex.text_temporal, graph_constraints)
+                  if self.domain.scoped_text_filter else None)
+        if pool is not None and not ex.text_temporal and not scoped:
+            text_hits = self._from_pool(pool, restrict, keep)
+            if text_hits is not None:
+                notes.append("text search: used the speculative raw-query search")
+        if ex.text_query and text_hits is None:
             with timer("text"):
-                restrict = [g.id for g in graph_hits] if graph_hits is not None and graph_filters else None
-                scoped = (self.domain.scoped_text_filter(ex.target, ex.text_temporal, graph_constraints)
-                          if self.domain.scoped_text_filter else None)
                 wheres = [w for w in (entity.text_where, entity.temporal_where.get(ex.text_temporal or ""), scoped) if w]
+                vector = (self.domain.text.embed_query(ex.vector_text)
+                          if ex.vector_text and ex.text_mode != "lexical" else None)
                 text_hits = self.domain.text.search(
                     entity.collection,
                     ex.text_query,
-                    limit=k * TEXT_OVERFETCH,
+                    vector=vector,
+                    limit=keep * TEXT_OVERFETCH,
                     restrict_ids=restrict,
                     where=" AND ".join(f"({w})" for w in wheres) or None,
                     mode=ex.text_mode,
@@ -106,17 +146,33 @@ class Executor:
             trace.record("fuse", graph_filters=graph_filters, total=len(fused), k=k,
                          lists={"fused": [{"id": f.id, "score": round(f.score, 6), "breakdown": f.breakdown}
                                           for f in fused[:TRACE_DEPTH]]})
-            fused = fused[:k]
+        return Retrieval(fused[:keep], notes, timer.timings)
+
+    @staticmethod
+    def _from_pool(pool: list[TextHit], restrict: list[str] | None, keep: int) -> list[TextHit] | None:
+        """The speculative hits within the graph candidates, if they still name ``keep`` entities; else None
+        (a search restricted to those candidates would find more, so it has to run)."""
+        if restrict is None:
+            return pool
+        allowed = set(restrict)
+        hits = [h for h in pool if h.entity_id in allowed]
+        return hits if len({h.entity_id for h in hits}) >= keep else None
+
+    def finish(self, ex: ExecutionPlan, retrieval: Retrieval, k: int) -> ExecutionResult:
+        """Cut the (possibly reordered) candidates to ``k`` and describe only those."""
+        timer = _Timer()
+        with timer("describe"):
+            fused = retrieval.fused[:k]
             cards = self.domain.graph.describe(ex.target, [f.id for f in fused])
             results = [self._to_result(f, ex, cards.get(f.id, {})) for f in fused]
         if trace.active():
             self._trace_names(ex.target)
-        return ExecutionResult(results, notes, timer.timings)
+        return ExecutionResult(results, retrieval.notes, {**retrieval.timings_ms, **timer.timings})
 
     # ------------------------------------------------------------------ stages
 
     def _expand(self, c: Constraint, ex: ExecutionPlan, notes: list[str]) -> Constraint:
-        """Turn e.g. ``similar_company ~ PitchBook`` into ``employer IN [hits]`` via text search."""
+        """Turn e.g. ``similar_company ~ Duolingo`` into ``employer IN [hits]`` via text search."""
         spec = self.catalog.get(c.field)
         assert spec and spec.expansion
         seed = c.value if isinstance(c.value, str) else " ".join(str(v) for v in (c.value or {}).values() if v)

@@ -76,6 +76,24 @@ class OpenAIEmbedder:
                     del self._queries[key]
             raise
 
+    def embed_queries(self, texts: Sequence[str]) -> np.ndarray:
+        """Query embeddings for several texts with one API call for those not already cached."""
+        keys = [_query_key(t) for t in texts]
+        vectors: dict[str, np.ndarray] = {}
+        for k in dict.fromkeys(keys):
+            future = self._queries.get(k)
+            if future is not None and future.done() and not future.exception():
+                vectors[k] = future.result()
+            elif self._disk is not None and (hit := self._disk.get(cache_key(self.model, k))) is not None:
+                vectors[k] = np.frombuffer(hit, dtype=np.float32)
+        missing = [k for k in dict.fromkeys(keys) if k not in vectors]
+        if missing:
+            for k, v in zip(missing, _normalise(np.array(self._create(missing)))):
+                vectors[k] = v
+                if self._disk is not None:
+                    self._disk.put(cache_key(self.model, k), v.tobytes())
+        return np.stack([vectors[k] for k in keys])
+
     def _embed_one(self, text: str) -> np.ndarray:
         key = cache_key(self.model, text)
         if self._disk is not None and (hit := self._disk.get(key)) is not None:

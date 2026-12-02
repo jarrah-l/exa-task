@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from .vocab import COMPANY_SUFFIXES, EXEC_TITLES, METROS, SENIORITY_TERMS
+from .vocab import COMPANY_SUFFIXES, EXEC_TITLES, METROS, TITLE_SENIORITY
 
 _NON_WORD = re.compile(r"[^a-z0-9&+#]+")
 
@@ -50,14 +50,10 @@ def seniority_from_title(title: str) -> str | None:
         if f" {abbr} " in t:
             return "C-Level"
     # Checked most-senior first: "Senior Director" is a Director.
-    for term in ("chief", "vice president", "vp", "svp", "founder", "co founder", "partner", "head",
-                 "director", "manager", "senior", "sr", "intern"):
+    for term, level in TITLE_SENIORITY.items():
         if f" {term} " in t:
-            return _TITLE_SENIORITY.get(term) or SENIORITY_TERMS[term][0]
+            return level
     return None
-
-
-_TITLE_SENIORITY = {"co founder": "Founder", "chief": "C-Level", "president": "President/Vice President"}
 
 
 _SCHOOL_STRIP = re.compile(r"^(the |united states |university of )|( university| college| school)$")
