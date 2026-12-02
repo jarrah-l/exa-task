@@ -214,7 +214,7 @@ links = "company"
 [[fields]]
 name = "employee"
 backend = "graph"
-description = "the company's people (current or past)"
+description = "the company's people (current or past), e.g. its founders, executives or staff; their role at this company (seniority, function) goes in the nested plan, required"
 ops = ["where"]
 targets = ["company"]
 scope = "staff"
