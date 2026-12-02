@@ -11,8 +11,9 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
-from peoplesearch.app import build_pipeline
+from peoplesearch.app import build_pipeline, warm_graph_from_cache
 from peoplesearch.config import get_settings
 from peoplesearch.core.backends import Backends
 from peoplesearch.core.results import SearchResponse
@@ -27,6 +28,9 @@ async def lifespan(app: FastAPI):
     state["pipeline"] = build_pipeline(settings)
     state["settings"] = settings
     await state["pipeline"].warm_up()
+    if settings.graph_warmup_plans:
+        # Before serving, not alongside: run concurrently, it slowed the first minute of real queries.
+        await run_in_threadpool(warm_graph_from_cache, state["pipeline"], settings)
     yield
     state.clear()
 
