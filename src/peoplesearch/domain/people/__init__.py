@@ -11,7 +11,7 @@ from peoplesearch.core.vocab import VocabIndex
 from peoplesearch.infra.neo4j_client import Neo4jClient
 
 from . import coverage
-from .catalog import CATALOG, ENTITIES, PERSON
+from .catalog import CATALOG, DEFAULT_TARGET, ENTITIES
 from .gazetteer import Gazetteer
 from .graph import PeopleGraph
 from .resolver import PeopleResolver
@@ -29,7 +29,7 @@ def build_domain(neo4j: Neo4jClient, text: TextStore, index_dir: Path) -> Domain
         name="people",
         catalog=CATALOG,
         entities=ENTITIES,
-        default_target=PERSON,
+        default_target=DEFAULT_TARGET,
         graph=PeopleGraph(neo4j),
         text=text,
         fallback_parser=FallbackParser(gaz),

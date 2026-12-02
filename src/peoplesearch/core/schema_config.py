@@ -1,0 +1,60 @@
+"""Loads a domain's entity types and field catalog from a TOML file, so the schema is data, not code.
+
+Top-level keys: ``default_target``; ``[entities.<name>]`` with ``description``, ``collection`` and
+optional ``text_where`` / ``temporal_where``; and ``[[fields]]``, each with the attributes of
+``core.catalog.FieldSpec`` (enums by value, ``expansion`` as an inline table).
+"""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from .catalog import Backend, Expansion, FieldCatalog, FieldKind, FieldSpec
+from .domain import EntitySpec
+from .plan import Op
+
+
+@dataclass(frozen=True)
+class Schema:
+    default_target: str
+    entities: dict[str, EntitySpec]
+    catalog: FieldCatalog
+
+    @classmethod
+    def load(cls, path: Path) -> "Schema":
+        data = tomllib.loads(path.read_text())
+        entities = {
+            name: EntitySpec(name, e["description"], e["collection"], text_where=e.get("text_where"),
+                             temporal_where=dict(e.get("temporal_where", {})))
+            for name, e in data["entities"].items()
+        }
+        catalog = FieldCatalog.of(*(_field(f, entities) for f in data["fields"]))
+        default = data.get("default_target") or next(iter(entities))
+        if default not in entities:
+            raise ValueError(f"default_target {default!r} is not an entity type")
+        return cls(default, entities, catalog)
+
+
+def _field(f: dict, entities: dict[str, EntitySpec]) -> FieldSpec:
+    targets = tuple(f["targets"])
+    unknown = [t for t in targets if t not in entities]
+    if unknown:
+        raise ValueError(f"field {f['name']!r} targets unknown entity types {unknown}")
+    expansion = f.get("expansion")
+    return FieldSpec(
+        name=f["name"],
+        backend=Backend(f["backend"]),
+        description=f["description"],
+        ops=tuple(Op(o) for o in f["ops"]),
+        targets=targets,
+        scope=f.get("scope"),
+        temporal=bool(f.get("temporal", False)),
+        allowed_values=tuple(f["allowed_values"]) if f.get("allowed_values") else None,
+        expansion=Expansion(expansion["collection"], dict(expansion["rewrite_to"]), expansion.get("top_n", 25))
+        if expansion else None,
+        example=f.get("example"),
+        kind=FieldKind(f.get("kind", "text")),
+        vocab=f.get("vocab"),
+    )
