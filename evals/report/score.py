@@ -60,6 +60,7 @@ def score(q: dict, row: dict, aliases: dict, judgments: dict) -> dict:
         s[f"P@{k}"] = hits / k
         s[f"R@{k}"] = hits / len(rel)
         s[f"Pmin@{k}"] = sum(1 for i in ranked[:m] if i in rel) / m
+        s[f"CR@{k}"] = hits / m  # capped recall
     return s
 
 
@@ -69,7 +70,7 @@ def pct(xs, p):
 
 def summarise(rows: list[dict]) -> dict:
     out = {"n": len(rows)}
-    metrics = [f"{m}@{k}" for k in KS for m in ("P", "R", "Pmin", "judged")]
+    metrics = [f"{m}@{k}" for k in KS for m in ("P", "R", "Pmin", "CR", "judged")]
     for m in metrics:
         vals = [r[m] for r in rows if r.get(m) is not None]
         if vals:

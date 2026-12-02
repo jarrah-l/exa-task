@@ -161,7 +161,7 @@ def main():
     subs = {
         "SYN_P10": fmt(syn_main["P@10"]), "SYN_R10": fmt(syn_main["R@10"]), "SYN_PMIN": fmt(syn_main["Pmin@10"]),
         "SYN_R20": fmt(syn_main["R@20"]), "SYN_BM_P10": fmt(syn_bm["P@10"]), "SYN_BM_R10": fmt(syn_bm["R@10"]),
-        "SYN_BM_PMIN": fmt(syn_bm["Pmin@10"]),
+        "SYN_BM_PMIN": fmt(syn_bm["Pmin@10"]), "SYN_CR10": fmt(syn_main["CR@10"]), "SYN_BM_CR10": fmt(syn_bm["CR@10"]),
         "MH_PMIN": fmt(mh_main["Pmin@10"]), "MH_R10": fmt(mh_main["R@10"]), "MH_BM_PMIN": fmt(mh_bm["Pmin@10"]),
         "LAT_P50": str(head["p50"]), "LAT_P90": str(head["p90"]), "LAT_OVER": str(head["over_1s"]),
         "LAT_PMIN": fmt(head["Pmin"]), "LAT_R20": fmt(head["R@20"]),

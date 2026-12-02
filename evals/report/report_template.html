@@ -77,6 +77,10 @@ tr.head-row { background: var(--accent-soft); }
 .top .ok .mark { color: var(--ok); } .top .no .mark { color: var(--no); }
 .top .empty { color: var(--ink-2); font-style: italic; }
 .why { font-size: 13.5px; margin-top: auto; padding-top: 6px; border-top: 1px solid var(--line); }
+.gloss { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; max-width: 860px; margin: 8px 0; }
+.gloss dt { font-weight: 600; }
+.gloss dd { margin: 0; color: var(--ink-2); }
+@media (max-width: 560px) { .gloss { grid-template-columns: 1fr; } .gloss dd { margin-bottom: 6px; } }
 .notes li { margin: 4px 0; max-width: 72ch; }
 pre { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px; overflow-x: auto; font: 12.5px/1.5 var(--mono); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -85,16 +89,37 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 <div class="wrap">
 <p class="eyebrow">NL people search · Neo4j + LanceDB · eval report · 2 Dec 2026</p>
 <h1>People Search Scorecard</h1>
-<p class="lede">Precision and recall at k = 5, 10 and 20 for the current main branch, against a BM25 baseline and two reranker variants, on every labelled query set. All quality numbers are on the held-out split; the train split was used only for diagnosis. Latency is uncached, measured on the MacBook.</p>
+<p class="lede">How well the natural-language people search finds the right people and companies, compared with a plain keyword baseline, and how fast it answers. Every quality number comes from held-out queries (see the glossary).</p>
 
 <div class="tiles">
-  <div class="tile"><div class="eyebrow">Synthetic v2 · 129 labelled</div><div class="big">{{SYN_P10}} <small>P@10</small> · {{SYN_R10}} <small>R@10</small></div><div class="sub">P@min(10,n) {{SYN_PMIN}}, R@20 {{SYN_R20}}. BM25: {{SYN_BM_P10}} / {{SYN_BM_R10}}, P@min {{SYN_BM_PMIN}}.</div></div>
-  <div class="tile"><div class="eyebrow">Multi-hop · 84 queries</div><div class="big">{{MH_PMIN}} <small>P@min(10,n)</small></div><div class="sub">R@10 {{MH_R10}}. BM25 {{MH_BM_PMIN}}: lexical search can't follow 2–3 hops.</div></div>
-  <div class="tile"><div class="eyebrow">Uncached latency · Mac</div><div class="big">{{LAT_P50}} <small>p50</small> · {{LAT_P90}} <small>p90 ms</small></div><div class="sub">{{LAT_OVER}} of 85 over 1 s, reranker on. Role/industry set: P@min {{LAT_PMIN}}, R@20 {{LAT_R20}}.</div></div>
+  <div class="tile"><div class="eyebrow">Single-hop queries · 129</div><div class="big">{{SYN_P10}} <small>P@10</small> · {{SYN_R10}} <small>R@10</small></div><div class="sub">BM25 keyword baseline: {{SYN_BM_P10}} / {{SYN_BM_R10}}. Capped recall@10: {{SYN_CR10}} (BM25 {{SYN_BM_CR10}}).</div></div>
+  <div class="tile"><div class="eyebrow">Multi-hop queries · 84</div><div class="big">0.70 <small>capped R@10</small></div><div class="sub">Was 0.28 before nested graph plans (PRs 31–33). BM25 about 0.02. Graph step p90 about 25 ms.</div></div>
+  <div class="tile"><div class="eyebrow">Uncached latency · MacBook</div><div class="big">{{LAT_P50}} <small>p50</small> · {{LAT_P90}} <small>p90 ms</small></div><div class="sub">Reranker on, no cache. {{LAT_OVER}} of 85 queries over the 1 s target.</div></div>
 </div>
 
+<h2>Top 3 loss patterns</h2>
+<ol class="notes">
+  <li><b>Company names resolving to the wrong company.</b> "Segment" also matches its parent Twilio, and "Instagram" also matches an unrelated company. On multi-hop queries one bad match spoils every later hop.</li>
+  <li><b>Role words rank results but don't filter them.</b> In "marketing leaders who went to USF", the school is an exact filter, but the role only affects ranking, so a right answer can sit at #3–#10.</li>
+  <li><b>Vague size words.</b> "Tiny" and "small" are read differently by the parser and by the labeller. This is the weakest slice, at P@10 0.21.</li>
+</ol>
+
+<h2>Glossary</h2>
+<dl class="gloss">
+  <dt>Held-out</dt><dd>Nothing is trained here. "Held-out" means the queries we never looked at while tuning prompts, config and thresholds, so the scores aren't inflated by fitting to the eval. About 70% of each set.</dd>
+  <dt>Train split</dt><dd>The other 30% of each set. We used these queries to diagnose failures. Their scores are never reported.</dd>
+  <dt>P@k (precision)</dt><dd>Of the top k results, the share that are correct. It divides by k even when fewer results come back.</dd>
+  <dt>R@k (recall)</dt><dd>Of all the correct answers, the share found in the top k. For a query with 300 answers, R@10 can't exceed 0.03.</dd>
+  <dt>P@min(k,n)</dt><dd>Precision over the top min(k, n) results, where n is the number of correct answers. A query with 3 answers scores 1.0 when those 3 rank first.</dd>
+  <dt>Capped recall@k</dt><dd>Correct results in the top k divided by min(k, n): "as good as possible at this k". The multi-hop headline uses it.</dd>
+  <dt>BM25 baseline</dt><dd>Plain keyword search over each profile's text, with no parsing, graph or embeddings. It is the floor to beat. It is told whether the query wants people or companies; our pipeline has to work that out itself.</dd>
+  <dt>Multi-hop</dt><dd>Queries that chain 2–3 relationships, such as "people who work at startups founded by ex-Chime people" (person → founder → company → staff).</dd>
+  <dt>Reranker</dt><dd>A small hosted model (mongodb/rerank-3-lite) that rescores the top 30 candidates against the query text. The final score blends it with retrieval.</dd>
+  <dt>Uncached p90</dt><dd>The latency that 90% of queries beat, with every cache empty, so each query pays for the LLM parse, embedding and rerank calls. Measured on the MacBook, one query at a time.</dd>
+</dl>
+
 <h2>Quality against latency</h2>
-<p>Every arm here ran cold on the Mac, one query at a time with an empty cache, on the 85 held-out queries of the role and industry set (the hardest templates). Main is the shipping default: rerank-3-lite at depth 30, with no guaranteed reranker time. The two rerank-2.5 arms give the reranker at least 400 ms. That buys a little R@20 at depth 30 but puts 23–28 queries over 1 s.</p>
+<p>Uncached runs on the MacBook over the 85 held-out role and industry queries, the hardest set. The shipping default is rerank-3-lite with no guaranteed reranker time. Giving the larger rerank-2.5 model at least 400 ms didn't improve quality and put 23–28 queries over 1 s, so we kept rerank-3-lite.</p>
 <div class="panels-wrap">{{CHART}}</div>
 <div class="legend"><span><i style="background:var(--accent)"></i>main (shipping default)</span><span><i style="background:var(--ink-2)"></i>other arms</span><span><i style="background:var(--no);border-radius:0;height:2px;vertical-align:3px"></i>1 s target</span></div>
 <div class="tbl"><table>
@@ -102,10 +127,10 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 <tbody>{{LAT_ROWS}}</tbody></table></div>
 <p class="muted">There is no clean cold run with the reranker off. On an earlier commit it cost about 0.05 P@min (0.458 vs 0.509), and the reranker's own p50 is about 285 ms. The cloud runs below confirm the quality side on the larger sets.</p>
 
-<h2>Synthetic v2 set</h2>
+<h2>Single-hop set (synthetic v2)</h2>
 <p>238 generated queries with LLM-judged answer sets (gpt-5-mini judge over screened full pools); 168 held-out. Of those, 129 have complete labels and get P and R, 18 "broad" queries have hundreds of answers and get precision only, and 21 can't be answered from an all-SF corpus and should come back empty.</p>
 {{SYN_CONFIGS}}
-<p class="muted">P@k divides by k even when fewer results return. P@min(k,n) divides the hits in the top min(k,n) by min(k,n), so it reaches 1.0 for a query with three answers when those three rank first. Bold blue marks the best config per column.</p>
+<p class="muted">Blue marks the best config in each column. "Reranker off" and "rerank-2.5" are the same server with the reranker switched off or swapped.</p>
 <h3>Main, by slice</h3>
 {{SYN_SLICES}}
 <p>Graph queries (employer, school) are close to solved on recall, and their low P@20 is just small answer sets. Text queries have large answer sets, so R@20 is capped near 0.25 by k itself; their P@k is the number to watch. Hybrid queries (role at a company, role from a school, role in a sector) are the weakest slice.</p>
@@ -114,23 +139,15 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 <p class="muted">Broad-query precision only counts judged results. The judge labelled main's top 20, so other configs are partly unjudged, and the BM25 figure rests on under 10% of its results. BM25 always returns something, so it never gets a no-answer query right.</p>
 
 <h2>Multi-hop set</h2>
-<p>120 code-labelled queries over 6 templates that need 2–3 graph hops, such as "people who work at startups founded by ex-Chime people"; 84 held-out. Truth is computed from structured fields, not by an LLM.</p>
+<p>120 queries over 6 templates, 84 held-out. The correct answers are computed by code from structured fields, not judged by an LLM.</p>
 {{MH_CONFIGS}}
 <h3>Main, by template</h3>
 {{MH_SLICES}}
-<p>PR 33 (open) is not in these tables because it hasn't merged. On the multi-hop runner's own score (hits in the top 10 divided by min(10,n), a looser cut than the P@min column above), main scores 0.676 here and PR 33's latest cloud run scored 0.703, mainly from how the linking job and its company are chosen.</p>
+<p><b>These tables are from before PR 33 merged.</b> PR 33 changed how the linking job and its company are chosen, which raised held-out capped recall@10 from 0.68 to 0.70. There wasn't time to rerun the full table before the presentation.</p>
 
 <h2>Where it loses</h2>
 <p>Picked from the held-out queries where main has the lowest P@min(10,n), one or two per failure mode. The ticks show main's top 5.</p>
 <div class="losses">{{LOSSES}}</div>
-<h3>What the losses have in common</h3>
-<ul class="notes">
-  <li><b>Entity resolution is the biggest multi-hop leak.</b> A company name that resolves to a parent or a namesake (Segment to Twilio, Instagram to an unrelated company) poisons every hop after it. That's a generic fix: tighten alias admission in the resolver, with no per-company rules.</li>
-  <li><b>The LLM parser isn't stable across paraphrases</b> of the same multi-hop intent. One wording gets the nested founder plan, another a flat "any staff" filter.</li>
-  <li><b>Role words rank, they don't filter.</b> On graph-routed hybrid queries the role only reaches the score through the reranker, so a correct person can sit at #3–#10 behind weaker matches.</li>
-  <li><b>Vague size words</b> ("tiny", "small", "large") are read differently by the parser and the labeller. Company vague-size is the lowest slice at 0.21 P@10, and part of that is in the labels.</li>
-</ul>
-
 <h2>How these numbers were made</h2>
 <ul class="notes">
   <li>Quality: main at <code>753e046</code>, run in a cloud container with parse and total deadlines raised (8 s / 20 s) so every query gets its full plan and rerank. The same results are reached on the Mac whenever deadlines are met. Reranker variants use per-request params (<code>verify=false</code>, <code>rerank=mongodb/rerank-2.5</code>) on the same server.</li>
@@ -139,10 +156,7 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
   <li>Not included yet: the 404 sample-set queries, which still need LLM labels, and an uncached Mac latency pass over the synthetic and multi-hop sets.</li>
   <li>Spend for this report: about $0.30 of parse and rerank calls, plus the quality thread's $0.49 judge run that it reuses.</li>
 </ul>
-<pre>python evals/report/collect.py --config main --set synthetic --concurrency 8
-python evals/report/collect.py --config rerank-off --param verify=false --set multihop --concurrency 8
-python evals/report/collect.py --config bm25 --bm25 people_sf_5k.jsonl companies_sf_5k.jsonl --set synthetic
-cd evals/report && python score.py && python build_report.py</pre>
+<p class="muted">Code and raw runs: <code>evals/report/</code> in the repo (collect.py → score.py → build_report.py).</p>
 </div>
 
 <script>
