@@ -17,7 +17,7 @@ Notes:
 - title is the role as the user phrased it, one short phrase, matched semantically; seniority and function refine it. "devs" or "experienced" are not a seniority or function.
 - A word naming a level of roles ("executives", "leaders") is the set of seniority values it covers, not a title. Seniority or function is required only when the query names it ("senior", "director-level or above", "in sales"); inferred from other words ("leadership", "technical founders", "investors") it is required=false.
 - A role is current unless the query says otherwise; "at X" puts role and employer in the same current job. "used to work at X" / "ex-X" make only the employer former; a role is former only when the query says so ("former CTOs").
-- Companies described by their people use staff_past_employer, staff_school or founder_school; "hired from X" describes their staff.
+- Companies described by their people use staff_past_employer, staff_school or founder_school; "hired from X" describes their staff. People described by several facts or by their role there: employee with a nested person plan.
 - "companies like X" is similar_company with X's name and a short description of what X does.
 """
 
@@ -50,3 +50,14 @@ query = "top 10 companies that hired the most people from Google"
 plan = '''{"target": "company", "constraints": [
   {"field": "staff_past_employer", "op": "in", "value": ["Google"], "required": true, "aggregate": "count"}],
  "text_query": null, "limit": 10}'''
+
+[[examples]]
+query = "designers at companies whose head of product used to work at Airbnb"
+plan = '''{"target": "person", "constraints": [
+  {"field": "title", "op": "match", "value": ["designer"], "temporal": "current", "required": true},
+  {"field": "employer", "op": "where", "temporal": "current", "required": true, "value": {"constraints": [
+    {"field": "employee", "op": "where", "temporal": "current", "required": true, "value": {"constraints": [
+      {"field": "seniority", "op": "in", "value": ["Head"], "temporal": "current", "required": true},
+      {"field": "function", "op": "in", "value": ["Product"], "temporal": "current", "required": true},
+      {"field": "employer", "op": "in", "value": ["Airbnb"], "temporal": "former", "required": true}]}}]}}],
+ "text_query": null}'''

@@ -22,7 +22,7 @@ class PeopleResolver:
 
     def resolve(self, plan: QueryPlan) -> QueryPlan:
         for c in plan.constraints:
-            if c.field in COMPANY_FIELDS + SCHOOL_FIELDS and c.resolved is None:
+            if c.field in COMPANY_FIELDS + SCHOOL_FIELDS and c.resolved is None and c.where is None:
                 lookup = self.gaz.school if c.field in SCHOOL_FIELDS else self.gaz.company
                 keys: list[str] = []
                 for name in c.value:

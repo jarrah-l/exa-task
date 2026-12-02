@@ -18,6 +18,7 @@ from .backends import Backends
 from .domain import Domain
 from .executor import Executor
 from .interfaces import QueryParser
+from .plan import Constraint, QueryPlan
 from .resolution import TagResolver
 from .results import SearchResponse
 from .routing import route
@@ -26,6 +27,9 @@ from .verify import Verifier, needs_verification
 
 # Below this share of entities having a value, a strict filter on the field gets an explanatory note.
 SPARSE_FIELD = 0.9
+# Most ids a nested plan passes up when it has a text part: semantic matches past this depth are mostly
+# noise, while a purely structural nested plan passes up everything the graph returns.
+NESTED_TEXT_LIMIT = 200
 
 
 class SearchPipeline:
@@ -87,9 +91,8 @@ class SearchPipeline:
         text_query = route(plan, self.domain.catalog, backends).text_query if prefetch else None
         if text_query:
             prefetch([text_query])
-        plan = self.domain.resolver.resolve(self.synonyms.expand(plan))
-        if self.tags:
-            plan = await run_in_threadpool(self.tags.resolve, plan)
+        nested_ms: list[float] = []
+        plan = await self._resolve(plan, backends, nested_ms)
         t_resolve = time.perf_counter()
         trace.record("resolve", plan=plan.model_dump(mode="json"))
         ex = route(plan, self.domain.catalog, backends)
@@ -127,6 +130,7 @@ class SearchPipeline:
         timings = {
             "parse": round((t_parse - t0) * 1000, 1),
             "resolve": round((t_resolve - t_parse) * 1000, 1),
+            **({"nested": round(sum(nested_ms), 1), "nested_queries": len(nested_ms)} if nested_ms else {}),
             **out.timings_ms,
             **({"verify": t_verify} if t_verify else {}),
             "total": round((time.perf_counter() - t0) * 1000, 1),
@@ -140,6 +144,45 @@ class SearchPipeline:
             notes=plan.notes + out.notes + notes,
             timings_ms=timings,
         )
+
+    async def _resolve(self, plan: QueryPlan, backends: Backends, nested_ms: list[float] | None = None) -> QueryPlan:
+        """Attach data values and ids to the plan's constraints; nested ("where") plans are resolved and
+        executed first, innermost first, and their result ids become the linking constraint's ``resolved``."""
+        for c in plan.constraints:
+            if c.where is not None:
+                c.where = await self._resolve(c.where, backends, nested_ms)
+                if backends.graph and getattr(self.domain.graph, "inlines", lambda _: False)(c):
+                    # Purely structural: the graph compiles it into the outer query (one statement).
+                    trace.record("nested", field=c.field, target=c.where.target, inline=True)
+                    continue
+                t = time.perf_counter()
+                c.resolved = await self._run_nested(c, backends)
+                if nested_ms is not None:
+                    nested_ms.append(round((time.perf_counter() - t) * 1000, 1))
+        plan = self.domain.resolver.resolve(self.synonyms.expand(plan))
+        if self.tags:
+            plan = await run_in_threadpool(self.tags.resolve, plan)
+        return plan
+
+    async def _run_nested(self, c: Constraint, backends: Backends) -> list[str] | None:
+        """Ids of the entities satisfying ``c.where`` (a resolved plan), for the outer graph query;
+        None when every nested fact is checked on the linking record instead."""
+        sub = c.where
+        # Facts the graph checks on the linking record itself (e.g. a role held at the outer entity)
+        # are left out here; they don't describe the nested entity on its own.
+        bound = getattr(self.domain.graph, "bound_on_link", lambda _: [])(c)
+        if bound:
+            sub = sub.with_constraints([x for x in sub.constraints if not any(x is b for b in bound)])
+            if not sub.constraints and not sub.text_query:
+                trace.record("nested", field=c.field, target=sub.target, total=None, note="checked on the link only")
+                return None  # no condition on the nested entity beyond the linking record
+        ex = route(sub, self.domain.catalog, backends)
+        limit = NESTED_TEXT_LIMIT if ex.text_query else self.executor.max_graph_candidates
+        retrieval = await run_in_threadpool(self.executor.retrieve, ex, limit)
+        ids = [f.id for f in retrieval.fused]
+        trace.record("nested", field=c.field, target=sub.target, plan=sub.model_dump(mode="json"),
+                     route=ex.route, total=len(ids), ids=ids[:20])
+        return ids
 
     def _coverage_notes(self, plan) -> list[str]:
         notes = []
