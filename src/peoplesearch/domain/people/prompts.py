@@ -24,6 +24,7 @@ EXAMPLES: list[tuple[str, dict]] = [
             {"field": "location", "op": "match", "value": ["berlin"], "required": True},
         ],
         "text_query": None,
+        "semantic_text": "An engineer at a large financial technology company in Berlin.",
     }),
     ("experienced people who used to work at openai", {
         "target": "person",
@@ -32,6 +33,7 @@ EXAMPLES: list[tuple[str, dict]] = [
             {"field": "years_experience", "op": "range", "value": [10, None], "required": False},
         ],
         "text_query": None,
+        "semantic_text": "An experienced professional who previously worked at OpenAI.",
     }),
     ("ai startups with under 50 people", {
         "target": "company",
@@ -40,6 +42,7 @@ EXAMPLES: list[tuple[str, dict]] = [
             {"field": "headcount", "op": "range", "value": [None, 50], "required": True},
         ],
         "text_query": None,
+        "semantic_text": "An artificial intelligence startup with fewer than 50 employees.",
     }),
     ("top 10 companies that hired the most people from Google", {
         "target": "company",
@@ -47,6 +50,7 @@ EXAMPLES: list[tuple[str, dict]] = [
             {"field": "staff_past_employer", "op": "in", "value": ["Google"], "required": True, "aggregate": "count"},
         ],
         "text_query": None,
+        "semantic_text": "A company whose staff includes many people who previously worked at Google.",
         "limit": 10,
     }),
 ]

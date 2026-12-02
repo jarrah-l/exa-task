@@ -29,11 +29,20 @@ from .verify import Verifier, needs_verification
 SPARSE_FIELD = 0.9
 
 
+VECTOR_TEXTS = ("plan", "query", "description")
+
+
+def check_vector_text(value: str) -> str:
+    if value not in VECTOR_TEXTS:
+        raise ValueError(f"vector_text must be one of {VECTOR_TEXTS}, not {value!r}")
+    return value
+
+
 class SearchPipeline:
     def __init__(self, domain: Domain, parser: QueryParser, executor: Executor, backends: Backends = Backends(),
                  tags: TagResolver | None = None, verifier: Verifier | None = None,
                  verify_default: bool = False, total_deadline_ms: float = 1000, hints_default: bool = False,
-                 synonyms: Synonyms | None = None, soft_tags: bool = False, vector_from_query: bool = False,
+                 synonyms: Synonyms | None = None, soft_tags: bool = False, vector_text: str = "plan",
                  speculative: bool = False):
         self.domain = domain
         self.parser = parser
@@ -47,9 +56,11 @@ class SearchPipeline:
         # Experiment switch: TAGS constraints only rank, never filter. Tags miss many relevant records
         # (a health-tech company filed under software), so a hard tag filter caps recall.
         self.soft_tags = soft_tags
-        # Latency switch: the vector half of text search embeds the raw query, which is prefetched while
-        # the LLM parses, instead of the plan's text query, which can only be embedded after it.
-        self.vector_from_query = vector_from_query
+        # What the vector half of text search embeds (lexical always uses the plan's text query):
+        #   plan        the plan's text query (keyword-like residual)
+        #   query       the raw query; its embedding is prefetched while the LLM parses, so it is fastest
+        #   description the parser's semantic_text, a natural-language restatement of the whole query
+        self.vector_text = check_vector_text(vector_text)
         # Latency switch: text search on the raw query (per possible target) starts with the request and
         # runs while the LLM parses; retrieval uses it unless the plan scopes text search further.
         self.speculative = speculative
@@ -58,18 +69,20 @@ class SearchPipeline:
     async def search(
         self, query: str, k: int = 25, target: str | None = None, backends: Backends | None = None,
         debug: bool = False, verify: bool | None = None, hints: bool | None = None,
+        vector_text: str | None = None,
     ) -> SearchResponse:
         """Run a search. ``debug=True`` also returns a trace of every intermediate step; ``verify``
         overrides whether the verifier rescores the top candidates, ``hints`` whether the parser is shown
         vocabulary values that contain words of the query."""
         with trace.tracing() if debug else nullcontext() as collected:
-            response = await self._search(query, k, target, backends or self.backends, verify, hints)
+            response = await self._search(query, k, target, backends or self.backends, verify, hints,
+                                          check_vector_text(vector_text or self.vector_text))
         if collected is not None:
             response.trace = collected.events
         return response
 
     async def _search(self, query: str, k: int, target: str | None, backends: Backends,
-                      verify: bool | None, hints: bool | None) -> SearchResponse:
+                      verify: bool | None, hints: bool | None, vector_text: str) -> SearchResponse:
         t0 = time.perf_counter()
         use_verifier = self.verify_default if verify is None else verify
         depth = max(k, self.verifier.depth if use_verifier and self.verifier else 0)
@@ -78,16 +91,20 @@ class SearchPipeline:
             targets = [target] if target else list(self.domain.entities)
             speculation = asyncio.ensure_future(
                 run_in_threadpool(self.executor.speculate, query, targets, depth, backends.text_mode))
+        if vector_text == "query" and backends.text_mode in ("hybrid", "vector"):
+            prefetch_query = getattr(self.domain.text, "prefetch", None)
+            if prefetch_query:
+                prefetch_query([query])
         use_hints = self.hints_default if hints is None else hints
         note = self.tags.hints(query, target) if use_hints and self.tags else None
         plan = await (self.parser.parse(query, target, hints=note) if note else self.parser.parse(query, target))
         t_parse = time.perf_counter()
         # Start embedding the plan's text query now, so it overlaps tag resolution (its own embedding
         # call) instead of following it: on a cold cache they were two serial ~400 ms calls.
-        prefetch = None if self.vector_from_query else getattr(self.domain.text, "prefetch", None)
+        prefetch = getattr(self.domain.text, "prefetch", None) if vector_text != "query" else None
         text_query = route(plan, self.domain.catalog, backends).text_query if prefetch else None
         if text_query:
-            prefetch([text_query])
+            prefetch([plan.semantic_text if vector_text == "description" and plan.semantic_text else text_query])
         plan = self.domain.resolver.resolve(self.synonyms.expand(plan))
         if self.tags:
             plan = await run_in_threadpool(self.tags.resolve, plan)
@@ -99,8 +116,10 @@ class SearchPipeline:
         t_resolve = time.perf_counter()
         trace.record("resolve", plan=plan.model_dump(mode="json"))
         ex = route(plan, self.domain.catalog, backends)
-        if self.vector_from_query and ex.text_query:
+        if ex.text_query and vector_text == "query":
             ex.vector_text = query
+        elif ex.text_query and vector_text == "description" and plan.semantic_text:
+            ex.vector_text = plan.semantic_text
         ex.notes.extend(self._coverage_notes(plan))
         trace.record("route", route=ex.route, execution_plan=ex.to_dict())
         notes: list[str] = []

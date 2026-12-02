@@ -67,7 +67,10 @@ class Settings(BaseSettings):
     # Experiment: TAGS constraints (industry concepts) rank instead of filtering.
     soft_tags: bool = False
     # Latency: embed the raw query (started while the LLM parses) for vector search, not the plan's text.
-    vector_from_query: bool = False
+    vector_from_query: bool = False  # deprecated alias for vector_text="query"
+    # What vector search embeds: plan (the plan's text query), query (the raw query) or description
+    # (the parser's natural-language restatement). Lexical search always uses the plan's text query.
+    vector_text: str = "plan"
     # Latency: run text search on the raw query while the LLM parses, and reuse it when the plan allows.
     speculative_text: bool = False
     # Show the LLM parser the vocabulary values that contain words of the query, so it can answer with

@@ -99,3 +99,29 @@ def test_single_mode_traces_one_list(pipeline):
     resp = asyncio.run(pipeline.search("distributed systems", k=5, backends=Backends.parse("lexical"), debug=True))
     text = next(e for e in resp.trace if e["stage"] == "text")
     assert list(text["lists"]) == ["lexical"]
+
+
+class DescribingParser:
+    """Returns a fixed plan whose text query and semantic text differ, so we can see which one is embedded."""
+
+    async def parse(self, query, target=None):
+        from peoplesearch.core.plan import QueryPlan
+        return QueryPlan(query=query, target=PERSON, parser="llm", text_query="ranking",
+                         semantic_text="An engineer who works on search ranking.")
+
+
+@pytest.mark.parametrize("mode,expected", [("plan", "ranking"), ("query", "search people"),
+                                           ("description", "An engineer who works on search ranking.")])
+def test_vector_text_chooses_what_vector_search_embeds(pipeline, mode, expected):
+    embedded = []
+    text = pipeline.domain.text
+    pipe = SearchPipeline(pipeline.domain, DescribingParser(), Executor(pipeline.domain), vector_text=mode)
+    original = text.embed_query
+    text.embed_query = lambda t: embedded.append(t) or original(t)
+    try:
+        resp = asyncio.run(pipe.search("search people", k=3))
+    finally:
+        text.embed_query = original
+    assert resp.results
+    # In plan mode the store embeds the text query itself, so no separate query embedding is made.
+    assert (embedded[-1] if embedded else "ranking") == expected

@@ -49,6 +49,7 @@ Rules:
 - Never invent constraints, and never emit a closed value the query does not clearly state ("devs" or "experienced" are not a seniority or function). A word naming a level of roles ("executives", "leaders") is the set of closed values it covers, not a title; a title names the kind of job only.
 - A closed value is required only when the query names that level or department itself ("senior", "director-level or above", "in sales"); values you infer from other words ("leadership", "technical founders", "investors") are required=false.
 - Prefer a field over text_query when one fits; text_query holds only what no field captures, phrased for semantic search (null if nothing is left).
+- semantic_text: one plain sentence describing a matching record the way its own profile text would read, covering the whole query (fields included), without hedging or lists of synonyms.
 - temporal: current | past | former (used to, and no longer does) | any. "at X" is current; "former X", "used to", "left X" is former. A role is current unless the query says otherwise; "at X" puts role and employer in the same current job. "used to work at X" / "ex-X" make only the employer former; a role is former only when the query says so ("former CTOs").
 - aggregate: "count" on a countable field ranks results by how many of their related records satisfy it, most first (still requiring at least one). Use it only when the user asks for the most / how many / a ranking by number; otherwise omit it.
 - limit: the number of results the user asks for ("top 5"); otherwise null."""
@@ -85,7 +86,7 @@ def render_prompt(domain: Domain) -> str:
         "You convert search queries into a JSON query plan. Reply with JSON only.",
         "",
         'Schema: {"target": <entity type>, "constraints": [{"field", "op", "value", "temporal", '
-        '"negate", "required", "aggregate"}], "text_query": <string or null>, "limit": <integer or null>}',
+        '"negate", "required", "aggregate"}], "text_query": <string or null>, "semantic_text": <string>, "limit": <integer or null>}',
         "Ops: in = exact values/names; match = phrases; range = [min, max]; similar = {\"name\", \"description\"}.",
         "",
         "Entity types (target):",
@@ -181,7 +182,7 @@ def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str |
     if tgt not in domain.entities:
         tgt = domain.default_target
     plan = QueryPlan(query=query, target=tgt, parser=parser, text_query=raw.get("text_query") or None,
-                     limit=_positive_int(raw.get("limit")))
+                     semantic_text=str(raw.get("semantic_text") or "").strip() or None, limit=_positive_int(raw.get("limit")))
     for c in raw.get("constraints") or []:
         try:
             spec = _for_target(catalog.get(c["field"]), tgt, catalog, plan)

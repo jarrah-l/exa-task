@@ -95,4 +95,4 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
                           verifier=make_verifier(settings), verify_default=settings.verify_enabled,
                           total_deadline_ms=settings.total_deadline_ms, hints_default=settings.vocab_hints,
                           synonyms=Synonyms.load(settings.synonyms_path), soft_tags=settings.soft_tags,
-                          vector_from_query=settings.vector_from_query, speculative=settings.speculative_text)
+                          vector_text="query" if settings.vector_from_query else settings.vector_text, speculative=settings.speculative_text)

@@ -66,6 +66,9 @@ class QueryPlan(BaseModel):
     constraints: list[Constraint] = Field(default_factory=list)
     # Residual intent that only semantic/lexical search can serve ("works on search ranking").
     text_query: str | None = None
+    # The whole query restated as the record a match would have, in natural language, for embedding
+    # (vector search). text_query stays the keyword-like residual that lexical search is good at.
+    semantic_text: str | None = None
     # A result count the query itself asks for ("top 5 companies ..."); caps the request's k.
     limit: int | None = None
     parser: str = "unknown"  # which parser produced this plan

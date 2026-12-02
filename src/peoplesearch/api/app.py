@@ -43,13 +43,15 @@ async def search(
     debug: bool = Query(False, description="also return a trace of every intermediate step"),
     verify: bool | None = Query(None, description="rescore the top candidates with the reranker (default: server setting)"),
     hints: bool | None = Query(None, description="show the parser vocabulary values matching the query's words (default: server setting)"),
+    vector_text: Literal["plan", "query", "description"] | None = Query(
+        None, description="what vector search embeds: plan text query, raw query, or the parser's description"),
 ) -> SearchResponse:
     try:
         chosen = Backends.parse(backends) if backends is not None else None
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     return await state["pipeline"].search(q, k or state["settings"].default_k, target=type, backends=chosen,
-                                           debug=debug, verify=verify, hints=hints)
+                                           debug=debug, verify=verify, hints=hints, vector_text=vector_text)
 
 
 @app.get("/health")

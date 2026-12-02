@@ -201,7 +201,7 @@ def test_api_passes_verify_param():
     seen = []
 
     class FakePipeline:
-        async def search(self, q, k, target=None, backends=None, debug=False, verify=None, hints=None):
+        async def search(self, q, k, target=None, backends=None, debug=False, verify=None, hints=None, **_):
             seen.append(verify)
             return {"query": q, "route": "", "plan": QueryPlan(query=q, target="person").model_dump(), "results": []}
 
