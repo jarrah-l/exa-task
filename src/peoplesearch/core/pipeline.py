@@ -40,7 +40,7 @@ class SearchPipeline:
                  verify_default: bool = False, total_deadline_ms: float = 1000, hints_default: bool = False,
                  synonyms: Synonyms | None = None, vector_from_query: bool = False,
                  speculative: bool = False, scorer_for: Callable[[str], Scorer] | None = None,
-                 concept_text_mode: str | None = None):
+                 concept_text_mode: str | None = None, verify_min_ms: float = 0.0):
         self.domain = domain
         self.parser = parser
         self.executor = executor
@@ -51,6 +51,7 @@ class SearchPipeline:
         self.scorer_for = scorer_for
         self.verify_default = verify_default  # whether requests that don't choose verify
         self.total_deadline_ms = total_deadline_ms  # request budget the verifier must fit in
+        self.verify_min_ms = verify_min_ms  # time the verifier always gets, even past that budget
         self.hints_default = hints_default  # whether the parser is shown matching vocabulary values
         # Latency switch: the vector half of text search embeds the raw query, which is prefetched while
         # the LLM parses, instead of the plan's text query, which can only be embedded after it.
@@ -137,7 +138,9 @@ class SearchPipeline:
         retrieval = await run_in_threadpool(retrieve, ex, k, depth)
         info = None
         if use_verifier and retrieval.fused:
-            remaining_ms = deadline_ms - (time.perf_counter() - t0) * 1000
+            # The verifier gets what is left of the budget, but never less than verify_min_ms: a skipped
+            # verifier ships the unchecked fused order, which costs more than a slightly late answer.
+            remaining_ms = max(deadline_ms - (time.perf_counter() - t0) * 1000, self.verify_min_ms)
             load_cards = partial(run_in_threadpool, self.domain.render_cards, ex.target)
             verified = await verifier.rerank(query, retrieval.fused, load_cards, remaining_ms)
             retrieval.fused = verified.fused

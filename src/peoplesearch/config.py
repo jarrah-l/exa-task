@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     # Whole-request latency budget; the verifier gets what parsing and retrieval left over.
     # 1000 so the verifier fits on most cold queries (target: uncached p90 under 1 s with reranking).
     total_deadline_ms: int = 1000
+    # Time the verifier always gets, even when that runs the request past total_deadline_ms. 0 = none.
+    verify_min_ms: int = 0
 
     # --- search -----------------------------------------------------------
     default_k: int = 25

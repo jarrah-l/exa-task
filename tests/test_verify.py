@@ -191,6 +191,13 @@ def test_pipeline_timeout_falls_back_to_fused_order():
     assert "verifier skipped: timeout" in resp.notes
 
 
+def test_pipeline_minimum_budget_lets_a_late_verifier_finish():
+    # Nothing is left of a 1 ms budget, but the verifier is guaranteed 500 ms and needs 100.
+    pipeline, _ = make_pipeline(FakeScorer({"card p5": 1.0}, delay=0.1), total_deadline_ms=1, verify_min_ms=500)
+    resp = asyncio.run(pipeline.search("q", k=3, verify=True))
+    assert resp.results[0].id == "p5" and not any("skipped" in n for n in resp.notes)
+
+
 # ---------------------------------------------------------------- API param
 
 def test_api_passes_verify_param():
