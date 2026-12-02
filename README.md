@@ -115,13 +115,14 @@ To add a filterable attribute: add a `FieldSpec` (with its `kind`) to `domain/pe
 Environment variables (prefix `PS_`, see `config.py`): `PS_EMBED_MODEL`
 (default `openai/text-embedding-3-small` through OpenRouter, with the same key as the LLM parser),
 `PS_EMBED_BASE_URL` / `PS_EMBED_API_KEY_FILE` (for example to use api.openai.com with an OpenAI key), `PS_LLM_MODEL`, `PS_LLM_PROVIDERS` (OpenRouter provider order,
-default `Cerebras,Groq`), `PS_LLM_DEADLINE_MS`, `PS_TAG_TAU` (0.7), `PS_VERIFY_ENABLED`, `PS_VERIFY_MODEL`, `PS_VERIFY_DEPTH`, `PS_VERIFY_WEIGHT`, `PS_TOTAL_DEADLINE_MS` (1000), `PS_BACKENDS` (default `all`), `PS_NEO4J_URI`, ...
+default `Cerebras,Groq`), `PS_LLM_DEADLINE_MS`, `PS_TAG_TAU` (0.7), `PS_VERIFY_ENABLED`, `PS_VERIFY_MODEL`, `PS_VERIFY_DEPTH`, `PS_VERIFY_WEIGHT`, `PS_TOTAL_DEADLINE_MS` (1000), `PS_VECTOR_FROM_QUERY` (on: vector search embeds the raw query while the
+LLM parses, rather than the plan's text query after it), `PS_BACKENDS` (default `all`), `PS_NEO4J_URI`, ...
 
 Switches that are off by default while evals decide (see the comments in `config.py`):
 `PS_VOCAB_HINTS` / `?hints=true` (show the parser matching vocabulary values), `PS_VALUE_EMBEDDER_DIR`
 (in-process model for those hints; vectors built by `peoplesearch vocab-local`, needs the `local-values`
-extra), `PS_VECTOR_FROM_QUERY` and `PS_SPECULATIVE_TEXT` (latency: start text search on the raw query
-while the LLM parses), `PS_TAG_SIBLING_SHARE` / `PS_TAG_MAX_SHARE` (tag co-occurrence and frequency cap),
+extra), `PS_SPECULATIVE_TEXT` (latency: start text search on the raw query while the LLM parses; did not help
+cold), `PS_TAG_SIBLING_SHARE` / `PS_TAG_MAX_SHARE` (tag co-occurrence and frequency cap),
 `PS_SOFT_MATCH_WEIGHT`.
 
 ### Alternate names

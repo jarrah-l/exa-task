@@ -72,7 +72,9 @@ class Settings(BaseSettings):
     # Fusion bonus per satisfied soft constraint, in RRF units (core.ranking.RankWeights.soft_match).
     soft_match_weight: float = 0.5
     # Latency: embed the raw query (started while the LLM parses) for vector search, not the plan's text.
-    vector_from_query: bool = False
+    # On by default: cold, it cut total p50/p90 from 888/998 to 783/971 ms and let the verifier run on
+    # 112 of 122 queries instead of 74, raising held-out P@10 from 0.495 to 0.514.
+    vector_from_query: bool = True
     # Latency: run text search on the raw query while the LLM parses, and reuse it when the plan allows.
     speculative_text: bool = False
     # Show the LLM parser the vocabulary values that contain words of the query, so it can answer with

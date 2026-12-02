@@ -255,7 +255,9 @@ class LLMParser:
                 messages=[{"role": "system", "content": self.system_prompt}, {"role": "user", "content": user}],
                 response_format={"type": "json_object"},  # json_schema support varies across providers
                 temperature=0,
-                max_tokens=600,
+                # Reasoning tokens count against this limit on OpenRouter; 600 truncated some replies
+                # mid-JSON, and a truncated reply is neither used nor cached.
+                max_tokens=1500,
                 extra_body=self.extra_body,
             )
             content = resp.choices[0].message.content or "{}"
@@ -269,6 +271,13 @@ class LLMParser:
         if len(self._cache) > self._cache_size:
             self._cache.popitem(last=False)
         return plan.model_copy(deep=True)
+
+
+def _log_late_failure(task: asyncio.Task) -> None:
+    """A late LLM parse fills the plan cache when it succeeds; say so when it doesn't, since the next
+    identical query would otherwise silently pay for (and miss) the LLM again."""
+    if not task.cancelled() and task.exception() is not None:
+        log.warning("late LLM parse failed, so its plan was not cached: %r", task.exception())
 
 
 class SpeculativeParser:
@@ -324,7 +333,7 @@ class SpeculativeParser:
                          hint="still running in the background; repeat the query to get its (cached) plan")
             self._background.add(slow_task)
             slow_task.add_done_callback(self._background.discard)
-            slow_task.add_done_callback(lambda t: t.cancelled() or t.exception())  # silence warnings
+            slow_task.add_done_callback(_log_late_failure)
             fast_plan.notes.append(f"LLM parser missed the {int(self.deadline * 1000)} ms deadline; used rule-based plan")
         return await self._retarget(fast_plan, query, target)
 

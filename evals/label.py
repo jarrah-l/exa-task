@@ -1,0 +1,367 @@
+"""Label eval queries with complete answer sets, using LLM judgment over a bounded candidate pool.
+
+For each query that needs labels (synthetic queries with truth "llm_pending", and every sample query):
+
+  1. Criteria + triage, only for sample queries that don't already carry curated criteria with
+     solvable = true (strong reasoning model, one call per query). Turns the request into hard criteria
+     and decides whether this corpus can satisfy them at all.
+  2. Pool. Synthetic queries carry an exact structured pool ("everyone currently at Notion");
+     otherwise the pool is every person or every company.
+  3. Screen (cheap model). Pools larger than --direct-max are screened 25 records per call with short
+     cards, answering yes / maybe / no, and told to say maybe when unsure. Only yes/maybe go on.
+  4. Adjudicate (strong model). Each surviving record is graded criterion by criterion on its full
+     card; it is relevant only if every criterion is met.
+
+Every LLM answer is cached on disk, so a crashed or interrupted run resumes where it stopped:
+  qrels/criteria.jsonl                    criteria + triage per sample query
+  qrels/screen/<model>/<query_id>.jsonl   screener verdicts
+  qrels/judgments.jsonl                   strong-model labels (same format judge.py uses)
+
+When a set is fully labelled it is rewritten in place with relevant_ids filled and complete = true.
+Synthetic templates are trimmed to their target count, dropping queries with fewer than 2 or more
+than 300 matches.
+
+Usage (from evals/):
+  python label.py --sets sets/synthetic.jsonl sets/sample_people.jsonl sets/sample_companies.jsonl \\
+      --people ../data/people_sf_5k.jsonl --companies ../data/companies_sf_5k.jsonl \\
+      --key-file ~/query_router/open_router_key --max-usd 100
+  add --dry-run to print pool sizes and the projected number of screening calls, without calling anything.
+"""
+
+import argparse
+import json
+import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+from corpus import load_companies, load_people
+from llm import BudgetExceeded, OpenRouter
+
+HERE = Path(__file__).parent
+QRELS = HERE / "qrels"
+MIN_TRUTH, MAX_TRUTH = 2, 300
+
+DEFAULT_TRIAGE_MODEL = "openai/gpt-5@medium"
+DEFAULT_SCREEN_MODEL = "google/gemini-2.5-flash-lite"
+DEFAULT_JUDGE_MODEL = "openai/gpt-5-mini@low"
+
+CORPUS_FACTS = """The dataset holds about 4,900 LinkedIn-style person profiles and 5,000 company records.
+Every person is located in San Francisco, California, and every company is headquartered there.
+Person records: name, location, headline, summary, every job (title, company, company industry and
+size, dates, current or past), education (school, degree, years), some publications and certifications.
+Company records: name, website, industry, type, ownership, public/ticker, HQ address, employee count,
+size band, founded year, annual revenue (for about 60%), funding round count, keywords, competitors,
+description."""
+
+TRIAGE_PROMPT = """You prepare a search request for grading against a fixed dataset.
+
+{facts}
+
+Request (looking for {entity}s): {query}
+{given}
+1. List the hard criteria a matching {entity} must satisfy. Only filters that decide a match: drop
+   instructions about output format, what to extract, or how to prioritise. One criterion per
+   independent condition; keep "or" alternatives inside one criterion.
+2. Decide whether any {entity} in THIS dataset could satisfy all criteria, given the facts above.
+   Answer false only when a criterion is impossible here, e.g. a location outside San Francisco or
+   the US West Coast for people, or HQ outside San Francisco for companies, or information the records
+   never contain. Answer true if it is possible, even if rare.
+
+Reply with JSON: {{"criteria": ["..."], "answerable": true/false, "reason": "one sentence"}}"""
+
+SCREEN_PROMPT = """You screen candidate records for a search engine over a fixed dataset. Judge only from each record.
+
+For every numbered {entity} below, decide:
+  yes    clearly meets all the criteria
+  maybe  might meet them: the record is ambiguous, incomplete, or it is a judgment call
+  no     clearly fails at least one criterion
+When torn between maybe and no, answer maybe. A wrong "no" loses a true answer; a wrong "maybe" only costs a second look.
+
+Candidates:
+{cards}
+
+Search request: {query}
+Criteria:
+{criteria}
+
+Reply with JSON listing only the numbers that are yes or maybe: {{"yes": [..], "maybe": [..]}}"""
+
+JUDGE_PROMPT = """You are grading one search result for a {entity} search engine that searches a fixed dataset.
+
+The record below is the ground truth: judge only from what it says, not from what you know about the
+{entity} from elsewhere. For each criterion decide:
+  met      the record states it or clearly implies it (e.g. "Staff Software Engineer" implies "software engineer";
+           "San Francisco, California" satisfies "located in the US")
+  not_met  the record contradicts it
+  unknown  the record doesn't say enough either way
+
+Search request: {query}
+
+Criteria:
+{criteria}
+
+Record:
+{card}
+
+Reply with JSON: {{"criteria": [{{"criterion": "...", "verdict": "met|not_met|unknown", "evidence": "short quote from the record"}}]}}"""
+
+SCREEN_BATCH = 25
+
+
+def load_jsonl(path) -> list[dict]:
+    path = Path(path)
+    return [json.loads(line) for line in open(path) if line.strip()] if path.exists() else []
+
+
+def append_jsonl(path: Path, rows: list[dict], lock):
+    with lock, open(path, "a") as f:
+        for row in rows:
+            f.write(json.dumps(row) + "\n")
+
+
+def slug(model: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", model)
+
+
+def bullet(criteria: list[str]) -> str:
+    return "\n".join(f"- {c}" for c in criteria)
+
+
+class Labeller:
+    def __init__(self, llm: OpenRouter | None, people: dict, companies: dict, triage_model: str, screen_model: str,
+                 judge_model: str, workers: int, direct_max: int):
+        self.llm = llm
+        self.records = {"person": people, "company": companies}
+        self.triage_model, self.screen_model, self.judge_model = triage_model, screen_model, judge_model
+        self.workers = workers
+        self.direct_max = direct_max
+        self.lock = threading.Lock()
+        QRELS.mkdir(exist_ok=True)
+        self.criteria_cache = {c["query_id"]: c for c in load_jsonl(QRELS / "criteria.jsonl")}
+        self.judgments = {(j["query_id"], j["result_id"]): j["relevant"] for j in load_jsonl(QRELS / "judgments.jsonl")}
+
+    # ---- stage 1: criteria and triage ----
+
+    def triage(self, q: dict) -> dict:
+        cached = self.criteria_cache.get(q["query_id"])
+        if cached and "answerable" in cached:
+            return cached
+        given = f"Criteria supplied with the request (keep them, rephrase only if needed): {json.dumps(q['criteria'])}\n" \
+            if q.get("criteria") else ""
+        reply = self.llm.json_call(self.triage_model, TRIAGE_PROMPT.format(
+            facts=CORPUS_FACTS, entity=q["entity_type"], query=q["query"], given=given), stage="triage")
+        row = {"query_id": q["query_id"], "criteria": [str(c) for c in reply["criteria"]],
+               "answerable": bool(reply["answerable"]), "reason": reply.get("reason", ""), "model": self.triage_model}
+        append_jsonl(QRELS / "criteria.jsonl", [row], self.lock)
+        self.criteria_cache[q["query_id"]] = row
+        return row
+
+    # ---- stage 2: pool ----
+
+    def pool(self, q: dict) -> list[str]:
+        spec = q.get("pool") or {"kind": "all"}
+        records = self.records[q["entity_type"]]
+        kind = spec["kind"]
+        if kind == "all":
+            return list(records)
+        if kind == "current_company":
+            return [i for i, p in records.items() if spec["value"] in p.current_companies]
+        if kind == "past_company":
+            return [i for i, p in records.items() if spec["value"] in p.past_companies]
+        if kind == "school":
+            return [i for i, p in records.items() if spec["value"] in p.schools]
+        if kind == "employees":
+            return [i for i, c in records.items() if c.employees_count is not None and spec["min"] <= c.employees_count <= spec["max"]]
+        if kind == "founded_after":
+            return [i for i, c in records.items() if (c.founded_year or 0) > spec["year"]]
+        raise ValueError(f"unknown pool kind {kind!r} in {q['query_id']}")
+
+    # ---- stage 3: screen ----
+
+    def screen(self, q: dict, criteria: list[str], ids: list[str], model: str | None = None) -> dict[str, str]:
+        """id -> "yes" | "maybe" | "no", cached per model and query."""
+        model = model or self.screen_model
+        cache_path = QRELS / "screen" / slug(model) / f"{q['query_id']}.jsonl"
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        verdicts = {r["id"]: r["verdict"] for r in load_jsonl(cache_path)}
+        todo = [i for i in ids if i not in verdicts]
+        records = self.records[q["entity_type"]]
+        batches = [todo[i:i + SCREEN_BATCH] for i in range(0, len(todo), SCREEN_BATCH)]
+
+        def run(batch):
+            cards = "\n".join(f"[{n}] {records[i].screen_card}" for n, i in enumerate(batch, 1))
+            reply = self.llm.json_call(model, SCREEN_PROMPT.format(
+                entity=q["entity_type"], cards=cards, query=q["query"], criteria=bullet(criteria)), stage=f"screen:{model}")
+            yes, maybe = set(_numbers(reply.get("yes"))), set(_numbers(reply.get("maybe")))
+            rows = [{"id": i, "verdict": "yes" if n in yes else "maybe" if n in maybe else "no"}
+                    for n, i in enumerate(batch, 1)]
+            append_jsonl(cache_path, rows, self.lock)
+            return rows
+
+        for rows in self._map(run, batches):
+            verdicts.update({r["id"]: r["verdict"] for r in rows})
+        return {i: verdicts[i] for i in ids if i in verdicts}
+
+    # ---- stage 4: adjudicate ----
+
+    def adjudicate(self, q: dict, criteria: list[str], ids: list[str]) -> dict[str, bool]:
+        records = self.records[q["entity_type"]]
+        todo = [i for i in ids if (q["query_id"], i) not in self.judgments]
+
+        def run(result_id):
+            reply = self.llm.json_call(self.judge_model, JUDGE_PROMPT.format(
+                entity=q["entity_type"], query=q["query"], criteria=bullet(criteria),
+                card=records[result_id].card), stage="adjudicate")
+            verdicts = reply.get("criteria") or []
+            relevant = len(verdicts) == len(criteria) and all(v.get("verdict") == "met" for v in verdicts)
+            append_jsonl(QRELS / "judgments.jsonl", [{
+                "query_id": q["query_id"], "result_id": result_id, "entity_type": q["entity_type"],
+                "relevant": relevant, "criteria": verdicts, "judge_model": self.judge_model,
+                "judged_at": datetime.now(timezone.utc).isoformat()}], self.lock)
+            return result_id, relevant
+
+        for result_id, relevant in self._map(run, todo):
+            self.judgments[(q["query_id"], result_id)] = relevant
+        return {i: self.judgments[(q["query_id"], i)] for i in ids if (q["query_id"], i) in self.judgments}
+
+    def _map(self, fn, items):
+        """Run fn over items in parallel, skipping items that fail (they stay uncached and are retried next run)."""
+        def safe(item):
+            try:
+                return fn(item)
+            except BudgetExceeded:
+                raise
+            except Exception as e:
+                print(f"    failed: {e}")
+                return None
+        with ThreadPoolExecutor(self.workers) as pool:
+            return [r for r in pool.map(safe, items) if r is not None]
+
+    # ---- one query, end to end ----
+
+    def label(self, q: dict) -> dict | None:
+        """Returns {"relevant_ids", "answerable", "criteria", "pool_size", "screened_in"}, or None if incomplete."""
+        if q["source"] == "synthetic" or (q.get("solvable") and q.get("criteria")):
+            # Synthetic queries, and sample queries already curated as solvable, come with their criteria.
+            criteria, answerable = q["criteria"], True
+        else:
+            t = self.triage(q)
+            criteria, answerable = t["criteria"], t["answerable"]
+        if not answerable:
+            return {"relevant_ids": [], "answerable": False, "criteria": criteria, "pool_size": 0, "screened_in": 0}
+        ids = self.pool(q)
+        if len(ids) > self.direct_max:
+            verdicts = self.screen(q, criteria, ids)
+            if len(verdicts) < len(ids):
+                return None
+            candidates = [i for i in ids if verdicts[i] != "no"]
+        else:
+            candidates = ids
+        labels = self.adjudicate(q, criteria, candidates)
+        if len(labels) < len(candidates):
+            return None
+        return {"relevant_ids": sorted(i for i in candidates if labels[i]), "answerable": True, "criteria": criteria,
+                "pool_size": len(ids), "screened_in": len(candidates)}
+
+
+def _numbers(values) -> list[int]:
+    out = []
+    for v in values or []:
+        try:
+            out.append(int(v))
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def needs_label(q: dict) -> bool:
+    return q.get("truth") == "llm_pending" or (q["source"].startswith("sample") and not q.get("complete"))
+
+
+def finalise(queries: list[dict], results: dict[str, dict], models: dict) -> list[dict]:
+    """Fill labelled queries in, and trim synthetic LLM templates to their target counts."""
+    kept, per_template = [], {}
+    for q in queries:
+        r = results.get(q["query_id"])
+        if not needs_label(q) or r is None:
+            kept.append(q)
+            continue
+        q = {**q, "relevant_ids": r["relevant_ids"], "complete": True, "truth": "llm", "criteria": r["criteria"],
+             "label_stats": {"pool": r["pool_size"], "screened_in": r["screened_in"], **models}}
+        if q["source"] == "synthetic":
+            n = len(q["relevant_ids"])
+            if not (MIN_TRUTH <= n <= MAX_TRUTH):
+                continue
+            per_template[q["template"]] = per_template.get(q["template"], 0) + 1
+            if q.get("target_count") and per_template[q["template"]] > q["target_count"]:
+                continue
+        elif not r["answerable"]:
+            q["category"] = "no_answer"
+        kept.append(q)
+    return kept
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--sets", nargs="+", required=True)
+    parser.add_argument("--people", required=True)
+    parser.add_argument("--companies", required=True)
+    parser.add_argument("--key-file")
+    parser.add_argument("--triage-model", default=DEFAULT_TRIAGE_MODEL)
+    parser.add_argument("--screen-model", default=DEFAULT_SCREEN_MODEL)
+    parser.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL)
+    parser.add_argument("--workers", type=int, default=16)
+    parser.add_argument("--direct-max", type=int, default=60, help="pools up to this size skip screening")
+    parser.add_argument("--max-usd", type=float, help="stop once this much has been spent")
+    parser.add_argument("--limit", type=int, help="label at most this many queries per set (for trying it out)")
+    parser.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+
+    people, companies = load_people(args.people), load_companies(args.companies)
+    llm = None if args.dry_run else OpenRouter(args.key_file, args.max_usd)
+    if llm:
+        llm.check_models([args.triage_model, args.screen_model, args.judge_model])
+    labeller = Labeller(llm, people, companies, args.triage_model, args.screen_model, args.judge_model,
+                        args.workers, args.direct_max)
+    models = {"triage_model": args.triage_model, "screen_model": args.screen_model, "judge_model": args.judge_model}
+
+    for set_path in args.sets:
+        queries = load_jsonl(set_path)
+        todo = [q for q in queries if needs_label(q)][:args.limit]
+        print(f"\n{set_path}: {len(todo)} queries to label")
+        if args.dry_run:
+            pools = [len(labeller.pool(q)) for q in todo]
+            screened = sum(n for n in pools if n > args.direct_max)
+            print(f"  pool sizes: min {min(pools, default=0)}, max {max(pools, default=0)}, total {sum(pools):,}; "
+                  f"{screened:,} pairs to screen ({-(-screened // SCREEN_BATCH):,} calls, before triage)")
+            continue
+        results = {}
+        try:
+            for n, q in enumerate(todo, 1):
+                r = labeller.label(q)
+                if r is not None:
+                    results[q["query_id"]] = r
+                status = "incomplete, rerun to finish" if r is None else \
+                    f"pool {r['pool_size']}, screened in {r['screened_in']}, relevant {len(r['relevant_ids'])}" \
+                    if r["answerable"] else "unanswerable in this corpus"
+                print(f"  [{n}/{len(todo)}] {q['query_id']} {q['query'][:60]!r}: {status}  (spent ${llm.total_cost:.2f})")
+        except BudgetExceeded as e:
+            print(f"  stopped: {e}")
+        if len(results) == len(todo) and args.limit is None:
+            final = finalise(queries, results, models)
+            tmp = Path(set_path).with_suffix(".tmp")
+            with open(tmp, "w") as f:
+                for q in final:
+                    f.write(json.dumps(q) + "\n")
+            tmp.replace(set_path)
+            print(f"  wrote {len(final)} queries back to {set_path}")
+        else:
+            print(f"  {len(results)}/{len(todo)} labelled; {set_path} left unchanged until every query is labelled")
+    if llm:
+        print("\n" + llm.report())
+
+
+if __name__ == "__main__":
+    main()
