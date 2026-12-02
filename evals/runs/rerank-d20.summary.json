@@ -1,0 +1,1294 @@
+{
+  "label": "",
+  "k": [
+    5,
+    10,
+    20
+  ],
+  "judgments": 0,
+  "seconds": 358.2,
+  "summary": {
+    "vector+lexical+graph": {
+      "all queries": {
+        "queries": 344,
+        "errors": 0,
+        "p50_ms": 17.6,
+        "p95_ms": 104.27,
+        "over_1s": 0,
+        "empty": 0.09883720930232558,
+        "correctly_empty": 1,
+        "P@5": 0.6118518518518519,
+        "R@5": 0.5242137596232049,
+        "P@10": 0.4703703703703704,
+        "R@10": 0.6686569208696547,
+        "P@20": 0.31851851851851853,
+        "R@20": 0.76173542258846
+      },
+      "role_semantic": {
+        "queries": 45,
+        "errors": 0,
+        "p50_ms": 29.0,
+        "p95_ms": 117.5,
+        "over_1s": 0,
+        "empty": 0.022222222222222223,
+        "P@5": 0.41333333333333333,
+        "R@5": 0.2469021785801747,
+        "P@10": 0.3577777777777778,
+        "R@10": 0.38912156683065735,
+        "P@20": 0.27555555555555555,
+        "R@20": 0.5236219086904464
+      },
+      "synthetic (all answerable)": {
+        "queries": 269,
+        "errors": 0,
+        "p50_ms": 19.2,
+        "p95_ms": 104.22,
+        "over_1s": 0,
+        "empty": 0.011152416356877323,
+        "P@5": 0.7111111111111111,
+        "R@5": 0.66286955014472,
+        "P@10": 0.5266666666666666,
+        "R@10": 0.8084245978891533,
+        "P@20": 0.34,
+        "R@20": 0.8807921795374669
+      },
+      "synthetic company/graph": {
+        "queries": 15,
+        "errors": 0,
+        "p50_ms": 61.4,
+        "p95_ms": 161.55,
+        "over_1s": 0,
+        "empty": 0,
+        "P@5": 0.7466666666666667,
+        "R@5": 0.4368410139637761,
+        "P@10": 0.64,
+        "R@10": 0.6537145661953846,
+        "P@20": 0.45,
+        "R@20": 0.802697785306481
+      },
+      "synthetic company/no_answer": {
+        "queries": 10,
+        "errors": 0,
+        "p50_ms": 12.1,
+        "p95_ms": 14.055,
+        "over_1s": 0,
+        "empty": 1,
+        "correctly_empty": 1
+      },
+      "synthetic company/text": {
+        "queries": 48,
+        "errors": 0,
+        "p50_ms": 25.0,
+        "p95_ms": 75.05,
+        "over_1s": 0,
+        "empty": 0
+      },
+      "synthetic person/graph": {
+        "queries": 75,
+        "errors": 0,
+        "p50_ms": 4.0,
+        "p95_ms": 15.94,
+        "over_1s": 0,
+        "empty": 0.04,
+        "P@5": 0.704,
+        "R@5": 0.7080752573809088,
+        "P@10": 0.504,
+        "R@10": 0.8393666042279071,
+        "P@20": 0.318,
+        "R@20": 0.8964110583836641
+      },
+      "synthetic person/hybrid": {
+        "queries": 103,
+        "errors": 0,
+        "p50_ms": 29.5,
+        "p95_ms": 124.7,
+        "over_1s": 0,
+        "empty": 0
+      },
+      "synthetic person/no_answer": {
+        "queries": 20,
+        "errors": 0,
+        "p50_ms": 4.75,
+        "p95_ms": 6.055,
+        "over_1s": 0,
+        "empty": 1,
+        "correctly_empty": 1
+      },
+      "synthetic person/text": {
+        "queries": 28,
+        "errors": 0,
+        "p50_ms": 74.7,
+        "p95_ms": 131.995,
+        "over_1s": 0,
+        "empty": 0
+      }
+    },
+    "vector+lexical+graph rerank=cohere/rerank-5-fast@20": {
+      "all queries": {
+        "queries": 344,
+        "errors": 0,
+        "p50_ms": 374.9,
+        "p95_ms": 499.33,
+        "over_1s": 1,
+        "empty": 0.09883720930232558,
+        "rerank_p50_ms": 339.45,
+        "rerank_p95_ms": 404.215,
+        "rerank_timed": 310,
+        "rerank_fallback": 0,
+        "rerank_docs": 15.403225806451612,
+        "cost_per_query_usd": 6.301412903225807e-05,
+        "correctly_empty": 1,
+        "P@5": 0.6385185185185185,
+        "R@5": 0.5416584657010641,
+        "P@10": 0.4792592592592593,
+        "R@10": 0.6750708337126518,
+        "P@20": 0.31851851851851853,
+        "R@20": 0.76173542258846
+      },
+      "role_semantic": {
+        "queries": 45,
+        "errors": 0,
+        "p50_ms": 404.5,
+        "p95_ms": 562.28,
+        "over_1s": 0,
+        "empty": 0.022222222222222223,
+        "rerank_p50_ms": 351.7,
+        "rerank_p95_ms": 403.96,
+        "rerank_timed": 44,
+        "rerank_fallback": 0,
+        "rerank_docs": 18.84090909090909,
+        "cost_per_query_usd": 8.350272727272727e-05,
+        "P@5": 0.49333333333333335,
+        "R@5": 0.3029862968137523,
+        "P@10": 0.39111111111111113,
+        "R@10": 0.4104844887766546,
+        "P@20": 0.27555555555555555,
+        "R@20": 0.5236219086904464
+      },
+      "synthetic (all answerable)": {
+        "queries": 269,
+        "errors": 0,
+        "p50_ms": 377.5,
+        "p95_ms": 498.88,
+        "over_1s": 1,
+        "empty": 0.011152416356877323,
+        "rerank_p50_ms": 335.3,
+        "rerank_p95_ms": 403.375,
+        "rerank_timed": 266,
+        "rerank_fallback": 0,
+        "rerank_docs": 14.834586466165414,
+        "cost_per_query_usd": 5.9625037593984965e-05,
+        "P@5": 0.7111111111111111,
+        "R@5": 0.66099455014472,
+        "P@10": 0.5233333333333333,
+        "R@10": 0.8073640061806503,
+        "P@20": 0.34,
+        "R@20": 0.8807921795374669
+      },
+      "synthetic company/graph": {
+        "queries": 15,
+        "errors": 0,
+        "p50_ms": 411.6,
+        "p95_ms": 532.71,
+        "over_1s": 0,
+        "empty": 0,
+        "rerank_p50_ms": 310.6,
+        "rerank_p95_ms": 413.88,
+        "rerank_timed": 15,
+        "rerank_fallback": 0,
+        "rerank_docs": 12.866666666666667,
+        "cost_per_query_usd": 3.4625333333333335e-05,
+        "P@5": 0.7333333333333334,
+        "R@5": 0.425729902852665,
+        "P@10": 0.62,
+        "R@10": 0.6466102752036256,
+        "P@20": 0.45,
+        "R@20": 0.802697785306481
+      },
+      "synthetic company/no_answer": {
+        "queries": 10,
+        "errors": 0,
+        "p50_ms": 11.6,
+        "p95_ms": 21.13,
+        "over_1s": 0,
+        "empty": 1,
+        "correctly_empty": 1
+      },
+      "synthetic company/text": {
+        "queries": 48,
+        "errors": 0,
+        "p50_ms": 364.35,
+        "p95_ms": 443.41,
+        "over_1s": 0,
+        "empty": 0,
+        "rerank_p50_ms": 318.05,
+        "rerank_p95_ms": 373.01,
+        "rerank_timed": 48,
+        "rerank_fallback": 0,
+        "rerank_docs": 16.0625,
+        "cost_per_query_usd": 4.45875e-05
+      },
+      "synthetic person/graph": {
+        "queries": 75,
+        "errors": 0,
+        "p50_ms": 321.7,
+        "p95_ms": 413.1,
+        "over_1s": 0,
+        "empty": 0.04,
+        "rerank_p50_ms": 310.65,
+        "rerank_p95_ms": 401.13,
+        "rerank_timed": 72,
+        "rerank_fallback": 0,
+        "rerank_docs": 7.694444444444445,
+        "cost_per_query_usd": 3.390611111111111e-05,
+        "P@5": 0.7066666666666667,
+        "R@5": 0.7080474796031311,
+        "P@10": 0.504,
+        "R@10": 0.8395147523760552,
+        "P@20": 0.318,
+        "R@20": 0.8964110583836641
+      },
+      "synthetic person/hybrid": {
+        "queries": 103,
+        "errors": 0,
+        "p50_ms": 392.5,
+        "p95_ms": 524.59,
+        "over_1s": 1,
+        "empty": 0,
+        "rerank_p50_ms": 345.9,
+        "rerank_p95_ms": 410.73,
+        "rerank_timed": 103,
+        "rerank_fallback": 0,
+        "rerank_docs": 18.135922330097088,
+        "cost_per_query_usd": 8.072640776699028e-05
+      },
+      "synthetic person/no_answer": {
+        "queries": 20,
+        "errors": 0,
+        "p50_ms": 4.6,
+        "p95_ms": 5.965,
+        "over_1s": 0,
+        "empty": 1,
+        "correctly_empty": 1
+      },
+      "synthetic person/text": {
+        "queries": 28,
+        "errors": 0,
+        "p50_ms": 433.9,
+        "p95_ms": 493.825,
+        "over_1s": 0,
+        "empty": 0,
+        "rerank_p50_ms": 342.85,
+        "rerank_p95_ms": 394.365,
+        "rerank_timed": 28,
+        "rerank_fallback": 0,
+        "rerank_docs": 20,
+        "cost_per_query_usd": 8.730785714285715e-05
+      }
+    },
+    "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": {
+      "all queries": {
+        "queries": 344,
+        "errors": 0,
+        "p50_ms": 318.35,
+        "p95_ms": 485.84,
+        "over_1s": 3,
+        "empty": 0.09883720930232558,
+        "rerank_p50_ms": 279.65,
+        "rerank_p95_ms": 401.75,
+        "rerank_timed": 310,
+        "rerank_fallback": 0,
+        "rerank_docs": 15.403225806451612,
+        "cost_per_query_usd": 5.982735483870968e-05,
+        "correctly_empty": 1,
+        "P@5": 0.6370370370370371,
+        "R@5": 0.5461895905916662,
+        "P@10": 0.48074074074074075,
+        "R@10": 0.6802155140285828,
+        "P@20": 0.31851851851851853,
+        "R@20": 0.76173542258846
+      },
+      "role_semantic": {
+        "queries": 45,
+        "errors": 0,
+        "p50_ms": 342.0,
+        "p95_ms": 506.58,
+        "over_1s": 0,
+        "empty": 0.022222222222222223,
+        "rerank_p50_ms": 299.4,
+        "rerank_p95_ms": 367.515,
+        "rerank_timed": 44,
+        "rerank_fallback": 0,
+        "rerank_docs": 18.84090909090909,
+        "cost_per_query_usd": 7.897863636363636e-05,
+        "P@5": 0.49333333333333335,
+        "R@5": 0.32133874683286895,
+        "P@10": 0.39111111111111113,
+        "R@10": 0.42293214412936675,
+        "P@20": 0.27555555555555555,
+        "R@20": 0.5236219086904464
+      },
+      "synthetic (all answerable)": {
+        "queries": 269,
+        "errors": 0,
+        "p50_ms": 318.4,
+        "p95_ms": 502.28,
+        "over_1s": 3,
+        "empty": 0.011152416356877323,
+        "rerank_p50_ms": 274.6,
+        "rerank_p95_ms": 419.5,
+        "rerank_timed": 266,
+        "rerank_fallback": 0,
+        "rerank_docs": 14.834586466165414,
+        "cost_per_query_usd": 5.665947368421053e-05,
+        "P@5": 0.7088888888888889,
+        "R@5": 0.6586150124710647,
+        "P@10": 0.5255555555555556,
+        "R@10": 0.8088571989781909,
+        "P@20": 0.34,
+        "R@20": 0.8807921795374669
+      },
+      "synthetic company/graph": {
+        "queries": 15,
+        "errors": 0,
+        "p50_ms": 314.2,
+        "p95_ms": 401.96,
+        "over_1s": 0,
+        "empty": 0,
+        "rerank_p50_ms": 240.4,
+        "rerank_p95_ms": 287.22,
+        "rerank_timed": 15,
+        "rerank_fallback": 0,
+        "rerank_docs": 12.866666666666667,
+        "cost_per_query_usd": 3.294933333333333e-05,
+        "P@5": 0.7333333333333334,
+        "R@5": 0.4209764863345426,
+        "P@10": 0.6333333333333333,
+        "R@10": 0.6555694319888693,
+        "P@20": 0.45,
+        "R@20": 0.802697785306481
+      },
+      "synthetic company/no_answer": {
+        "queries": 10,
+        "errors": 0,
+        "p50_ms": 11.0,
+        "p95_ms": 12.34,
+        "over_1s": 0,
+        "empty": 1,
+        "correctly_empty": 1
+      },
+      "synthetic company/text": {
+        "queries": 48,
+        "errors": 0,
+        "p50_ms": 305.4,
+        "p95_ms": 512.715,
+        "over_1s": 1,
+        "empty": 0,
+        "rerank_p50_ms": 264.4,
+        "rerank_p95_ms": 441.845,
+        "rerank_timed": 48,
+        "rerank_fallback": 0,
+        "rerank_docs": 16.0625,
+        "cost_per_query_usd": 4.27075e-05
+      },
+      "synthetic person/graph": {
+        "queries": 75,
+        "errors": 0,
+        "p50_ms": 261.8,
+        "p95_ms": 506.49,
+        "over_1s": 2,
+        "empty": 0.04,
+        "rerank_p50_ms": 252.8,
+        "rerank_p95_ms": 505.655,
+        "rerank_timed": 72,
+        "rerank_fallback": 0,
+        "rerank_docs": 7.694444444444445,
+        "cost_per_query_usd": 3.211805555555556e-05,
+        "P@5": 0.704,
+        "R@5": 0.7061427176983691,
+        "P@10": 0.504,
+        "R@10": 0.8395147523760552,
+        "P@20": 0.318,
+        "R@20": 0.8964110583836641
+      },
+      "synthetic person/hybrid": {
+        "queries": 103,
+        "errors": 0,
+        "p50_ms": 336.1,
+        "p95_ms": 517.84,
+        "over_1s": 0,
+        "empty": 0,
+        "rerank_p50_ms": 284.3,
+        "rerank_p95_ms": 397.69,
+        "rerank_timed": 103,
+        "rerank_fallback": 0,
+        "rerank_docs": 18.135922330097088,
+        "cost_per_query_usd": 7.665844660194175e-05
+      },
+      "synthetic person/no_answer": {
+        "queries": 20,
+        "errors": 0,
+        "p50_ms": 4.0,
+        "p95_ms": 4.825,
+        "over_1s": 0,
+        "empty": 1,
+        "correctly_empty": 1
+      },
+      "synthetic person/text": {
+        "queries": 28,
+        "errors": 0,
+        "p50_ms": 380.8,
+        "p95_ms": 433.065,
+        "over_1s": 0,
+        "empty": 0,
+        "rerank_p50_ms": 283.45,
+        "rerank_p95_ms": 344.35,
+        "rerank_timed": 28,
+        "rerank_fallback": 0,
+        "rerank_docs": 20,
+        "cost_per_query_usd": 8.281785714285714e-05
+      }
+    },
+    "vector+lexical+graph rerank=mongodb/rerank-2.5@20": {
+      "all queries": {
+        "queries": 344,
+        "errors": 0,
+        "p50_ms": 339.85,
+        "p95_ms": 557.39,
+        "over_1s": 2,
+        "empty": 0.09883720930232558,
+        "rerank_p50_ms": 297.8,
+        "rerank_p95_ms": 490.71,
+        "rerank_timed": 310,
+        "rerank_fallback": 0,
+        "rerank_docs": 15.403225806451612,
+        "cost_per_query_usd": 0.0001495683870967742,
+        "correctly_empty": 1,
+        "P@5": 0.6370370370370371,
+        "R@5": 0.5374000259172808,
+        "P@10": 0.48074074074074075,
+        "R@10": 0.6775050763181452,
+        "P@20": 0.31851851851851853,
+        "R@20": 0.76173542258846
+      },
+      "role_semantic": {
+        "queries": 45,
+        "errors": 0,
+        "p50_ms": 392.4,
+        "p95_ms": 599.24,
+        "over_1s": 1,
+        "empty": 0.022222222222222223,
+        "rerank_p50_ms": 329.7,
+        "rerank_p95_ms": 528.375,
+        "rerank_timed": 44,
+        "rerank_fallback": 0,
+        "rerank_docs": 18.84090909090909,
+        "cost_per_query_usd": 0.0001974465909090909,
+        "P@5": 0.49777777777777776,
+        "R@5": 0.29751935535901525,
+        "P@10": 0.3933333333333333,
+        "R@10": 0.4168210330182556,
+        "P@20": 0.27555555555555555,
+        "R@20": 0.5236219086904464
+      },
+      "synthetic (all answerable)": {
+        "queries": 269,
+        "errors": 0,
+        "p50_ms": 338.6,
+        "p95_ms": 553.98,
+        "over_1s": 1,
+        "empty": 0.011152416356877323,
+        "rerank_p50_ms": 292.8,
+        "rerank_p95_ms": 477.15,
+        "rerank_timed": 266,
+        "rerank_fallback": 0,
+        "rerank_docs": 14.834586466165414,
+        "cost_per_query_usd": 0.0001416486842105263,
+        "P@5": 0.7066666666666667,
+        "R@5": 0.6573403611964135,
+        "P@10": 0.5244444444444445,
+        "R@10": 0.8078470979680898,
+        "P@20": 0.34,
+        "R@20": 0.8807921795374669
+      },
+      "synthetic company/graph": {
+        "queries": 15,
+        "errors": 0,
+        "p50_ms": 329.3,
+        "p95_ms": 464.24,
+        "over_1s": 0,
+        "empty": 0,
+        "rerank_p50_ms": 261.7,
+        "rerank_p95_ms": 304.41,
+        "rerank_timed": 15,
+        "rerank_fallback": 0,
+        "rerank_docs": 12.866666666666667,
+        "cost_per_query_usd": 8.237333333333334e-05,
+        "P@5": 0.7066666666666667,
+        "R@5": 0.4038047691628254,
+        "P@10": 0.6266666666666667,
+        "R@10": 0.6495088259282633,
+        "P@20": 0.45,
+        "R@20": 0.802697785306481
+      },
+      "synthetic company/no_answer": {
+        "queries": 10,
+        "errors": 0,
+        "p50_ms": 14.85,
+        "p95_ms": 21.035,
+        "over_1s": 0,
+        "empty": 1,
+        "correctly_empty": 1
+      },
+      "synthetic company/text": {
+        "queries": 48,
+        "errors": 0,
+        "p50_ms": 325.0,
+        "p95_ms": 421.445,
+        "over_1s": 0,
+        "empty": 0,
+        "rerank_p50_ms": 275.9,
+        "rerank_p95_ms": 327.05,
+        "rerank_timed": 48,
+        "rerank_fallback": 0,
+        "rerank_docs": 16.0625,
+        "cost_per_query_usd": 0.00010676875
+      },
+      "synthetic person/graph": {
+        "queries": 75,
+        "errors": 0,
+        "p50_ms": 305.2,
+        "p95_ms": 511.96,
+        "over_1s": 1,
+        "empty": 0.04,
+        "rerank_p50_ms": 286.85,
+        "rerank_p95_ms": 501.685,
+        "rerank_timed": 72,
+        "rerank_fallback": 0,
+        "rerank_docs": 7.694444444444445,
+        "cost_per_query_usd": 8.029513888888889e-05,
+        "P@5": 0.7066666666666667,
+        "R@5": 0.7080474796031311,
+        "P@10": 0.504,
+        "R@10": 0.8395147523760552,
+        "P@20": 0.318,
+        "R@20": 0.8964110583836641
+      },
+      "synthetic person/hybrid": {
+        "queries": 103,
+        "errors": 0,
+        "p50_ms": 363.1,
+        "p95_ms": 582.0,
+        "over_1s": 0,
+        "empty": 0,
+        "rerank_p50_ms": 309.6,
+        "rerank_p95_ms": 498.54,
+        "rerank_timed": 103,
+        "rerank_fallback": 0,
+        "rerank_docs": 18.135922330097088,
+        "cost_per_query_usd": 0.00019164611650485436
+      },
+      "synthetic person/no_answer": {
+        "queries": 20,
+        "errors": 0,
+        "p50_ms": 4.5,
+        "p95_ms": 7.885,
+        "over_1s": 0,
+        "empty": 1,
+        "correctly_empty": 1
+      },
+      "synthetic person/text": {
+        "queries": 28,
+        "errors": 0,
+        "p50_ms": 398.0,
+        "p95_ms": 507.705,
+        "over_1s": 0,
+        "empty": 0,
+        "rerank_p50_ms": 301.05,
+        "rerank_p95_ms": 368.35,
+        "rerank_timed": 28,
+        "rerank_fallback": 0,
+        "rerank_docs": 20,
+        "cost_per_query_usd": 0.00020704464285714285
+      }
+    }
+  },
+  "examples": {
+    "synthetic person/graph": {
+      "vector+lexical+graph rerank=cohere/rerank-5-fast@20": {
+        "metric": "R@5",
+        "wins": [
+          {
+            "query": "people who used to work at Massachusetts Institute of Technology",
+            "delta": 0.167,
+            "vector+lexical+graph rerank=cohere/rerank-5-fast@20": 0.5,
+            "vector+lexical+graph": 0.333,
+            "top_vector+lexical+graph rerank=cohere/rerank-5-fast@20": [
+              "\u2713 Samuel G. Rodriques \u00b7 Chief Executive Officer @ Edison Scientific",
+              "\u2713 Ekin Aky\u00fcrek \u00b7 Member of Technical Staff @ OpenAI",
+              "\u2717 Neal Grigsby \u00b7 Senior Manager of Product Management, Unity Education @ Unity"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Neal Grigsby \u00b7 Senior Manager of Product Management, Unity Education @ Unity",
+              "\u2713 Ekin Aky\u00fcrek \u00b7 Member of Technical Staff @ OpenAI",
+              "\u2713 Ferran Hueto Puig \u00b7 Co-Founder and CEO @ Stealth"
+            ]
+          },
+          {
+            "query": "people who used to work at New Relic, Inc.",
+            "delta": 0.143,
+            "vector+lexical+graph rerank=cohere/rerank-5-fast@20": 0.714,
+            "vector+lexical+graph": 0.571,
+            "top_vector+lexical+graph rerank=cohere/rerank-5-fast@20": [
+              "\u2713 Gerard James Roy \u00b7 Enterprise GTM @ Vapi",
+              "\u2713 Kasia Rzepnikowska \u00b7 Managing Partner @ KB&A Accounting",
+              "\u2713 Jen Shumann Chang \u00b7 VP of Partnerships @ Vercel"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Jess Bocci \u00b7 Principal - Strategic Customer Success Manager @ PagerDuty",
+              "\u2713 Kevin Rauen \u00b7 Director, Equity Operations @ Dropbox",
+              "\u2717 Terri Lomax \u00b7 Senior Customer Success Manager @ Zendesk"
+            ]
+          },
+          {
+            "query": "ex-PwC alumni",
+            "delta": 0.031,
+            "vector+lexical+graph rerank=cohere/rerank-5-fast@20": 0.125,
+            "vector+lexical+graph": 0.094,
+            "top_vector+lexical+graph rerank=cohere/rerank-5-fast@20": [
+              "\u2713 Laura Guilbert \u00b7 Head of Data Science & Analytics @ Mainstay",
+              "\u2713 Kevin Rauen \u00b7 Director, Equity Operations @ Dropbox",
+              "\u2713 Lindsey Arita \u00b7 Head of Operations @ Banyan Infrastructure"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Sachin Chopra \u00b7 Staff Product Manager @ Checkr, Inc.",
+              "\u2713 Kevin Rauen \u00b7 Director, Equity Operations @ Dropbox",
+              "\u2717 Shuyang Du \u00b7 Member of Technical Staff @ OpenAI"
+            ]
+          }
+        ],
+        "losses": [
+          {
+            "query": "Tanvi Kothari's colleagues at Webflow",
+            "delta": -0.2,
+            "vector+lexical+graph rerank=cohere/rerank-5-fast@20": 0.8,
+            "vector+lexical+graph": 1.0,
+            "top_vector+lexical+graph rerank=cohere/rerank-5-fast@20": [
+              "\u2713 Vivian Hoang \u00b7 SEO Lead @ Webflow",
+              "\u2717 Tanvi Kothari \u00b7 Senior Engineering Manager, Data @ Webflow",
+              "\u2713 Vlad Magdalin \u00b7 Co-founder & Chief Innovation Officer @ Webflow"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Vivian Hoang \u00b7 SEO Lead @ Webflow",
+              "\u2713 Vlad Magdalin \u00b7 Co-founder & Chief Innovation Officer @ Webflow",
+              "\u2713 Kayla Rosen \u00b7 Senior Revenue Enablement Program Manager, Revenue Excellence @ Webflow"
+            ]
+          },
+          {
+            "query": "Lauren M.'s colleagues at Cisco Meraki",
+            "delta": -0.143,
+            "vector+lexical+graph rerank=cohere/rerank-5-fast@20": 0.571,
+            "vector+lexical+graph": 0.714,
+            "top_vector+lexical+graph rerank=cohere/rerank-5-fast@20": [
+              "\u2717 Lauren M. \u00b7 Select Account Executive - West @ Cisco Meraki",
+              "\u2713 Philip Coburn \u00b7 Demo Engineer @ Cisco Meraki",
+              "\u2713 Oren Brigg \u00b7 Product Manager, API and ecosystem @ Cisco Meraki"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Philip Coburn \u00b7 Demo Engineer @ Cisco Meraki",
+              "\u2713 Oren Brigg \u00b7 Product Manager, API and ecosystem @ Cisco Meraki",
+              "\u2713 Alex Katsman \u00b7 Director of Product Management @ Cisco Meraki"
+            ]
+          }
+        ]
+      },
+      "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": {
+        "metric": "R@5",
+        "wins": [
+          {
+            "query": "people who used to work at Massachusetts Institute of Technology",
+            "delta": 0.167,
+            "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": 0.5,
+            "vector+lexical+graph": 0.333,
+            "top_vector+lexical+graph rerank=mongodb/rerank-3-lite@20": [
+              "\u2713 Ekin Aky\u00fcrek \u00b7 Member of Technical Staff @ OpenAI",
+              "\u2717 Neal Grigsby \u00b7 Senior Manager of Product Management, Unity Education @ Unity",
+              "\u2713 Samuel G. Rodriques \u00b7 Chief Executive Officer @ Edison Scientific"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Neal Grigsby \u00b7 Senior Manager of Product Management, Unity Education @ Unity",
+              "\u2713 Ekin Aky\u00fcrek \u00b7 Member of Technical Staff @ OpenAI",
+              "\u2713 Ferran Hueto Puig \u00b7 Co-Founder and CEO @ Stealth"
+            ]
+          },
+          {
+            "query": "ex-PwC alumni",
+            "delta": 0.031,
+            "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": 0.125,
+            "vector+lexical+graph": 0.094,
+            "top_vector+lexical+graph rerank=mongodb/rerank-3-lite@20": [
+              "\u2713 Laura Guilbert \u00b7 Head of Data Science & Analytics @ Mainstay",
+              "\u2717 Alex Southworth \u00b7 Advisor @ Jetson",
+              "\u2713 Reema Mitra \u00b7 Board Member @ Bring Change to Mind (BC2M)"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Sachin Chopra \u00b7 Staff Product Manager @ Checkr, Inc.",
+              "\u2713 Kevin Rauen \u00b7 Director, Equity Operations @ Dropbox",
+              "\u2717 Shuyang Du \u00b7 Member of Technical Staff @ OpenAI"
+            ]
+          }
+        ],
+        "losses": [
+          {
+            "query": "Tanvi Kothari's colleagues at Webflow",
+            "delta": -0.2,
+            "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": 0.8,
+            "vector+lexical+graph": 1.0,
+            "top_vector+lexical+graph rerank=mongodb/rerank-3-lite@20": [
+              "\u2713 Vivian Hoang \u00b7 SEO Lead @ Webflow",
+              "\u2717 Tanvi Kothari \u00b7 Senior Engineering Manager, Data @ Webflow",
+              "\u2713 Vlad Magdalin \u00b7 Co-founder & Chief Innovation Officer @ Webflow"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Vivian Hoang \u00b7 SEO Lead @ Webflow",
+              "\u2713 Vlad Magdalin \u00b7 Co-founder & Chief Innovation Officer @ Webflow",
+              "\u2713 Kayla Rosen \u00b7 Senior Revenue Enablement Program Manager, Revenue Excellence @ Webflow"
+            ]
+          },
+          {
+            "query": "Lauren M.'s colleagues at Cisco Meraki",
+            "delta": -0.143,
+            "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": 0.571,
+            "vector+lexical+graph": 0.714,
+            "top_vector+lexical+graph rerank=mongodb/rerank-3-lite@20": [
+              "\u2717 Lauren M. \u00b7 Select Account Executive - West @ Cisco Meraki",
+              "\u2713 Philip Coburn \u00b7 Demo Engineer @ Cisco Meraki",
+              "\u2713 Oren Brigg \u00b7 Product Manager, API and ecosystem @ Cisco Meraki"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Philip Coburn \u00b7 Demo Engineer @ Cisco Meraki",
+              "\u2713 Oren Brigg \u00b7 Product Manager, API and ecosystem @ Cisco Meraki",
+              "\u2713 Alex Katsman \u00b7 Director of Product Management @ Cisco Meraki"
+            ]
+          }
+        ]
+      },
+      "vector+lexical+graph rerank=mongodb/rerank-2.5@20": {
+        "metric": "R@5",
+        "wins": [
+          {
+            "query": "people who used to work at Massachusetts Institute of Technology",
+            "delta": 0.167,
+            "vector+lexical+graph rerank=mongodb/rerank-2.5@20": 0.5,
+            "vector+lexical+graph": 0.333,
+            "top_vector+lexical+graph rerank=mongodb/rerank-2.5@20": [
+              "\u2713 Ekin Aky\u00fcrek \u00b7 Member of Technical Staff @ OpenAI",
+              "\u2717 Neal Grigsby \u00b7 Senior Manager of Product Management, Unity Education @ Unity",
+              "\u2713 Samuel G. Rodriques \u00b7 Chief Executive Officer @ Edison Scientific"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Neal Grigsby \u00b7 Senior Manager of Product Management, Unity Education @ Unity",
+              "\u2713 Ekin Aky\u00fcrek \u00b7 Member of Technical Staff @ OpenAI",
+              "\u2713 Ferran Hueto Puig \u00b7 Co-Founder and CEO @ Stealth"
+            ]
+          },
+          {
+            "query": "people who used to work at New Relic, Inc.",
+            "delta": 0.143,
+            "vector+lexical+graph rerank=mongodb/rerank-2.5@20": 0.714,
+            "vector+lexical+graph": 0.571,
+            "top_vector+lexical+graph rerank=mongodb/rerank-2.5@20": [
+              "\u2713 Gerard James Roy \u00b7 Enterprise GTM @ Vapi",
+              "\u2713 Kasia Rzepnikowska \u00b7 Managing Partner @ KB&A Accounting",
+              "\u2713 Jess Bocci \u00b7 Principal - Strategic Customer Success Manager @ PagerDuty"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Jess Bocci \u00b7 Principal - Strategic Customer Success Manager @ PagerDuty",
+              "\u2713 Kevin Rauen \u00b7 Director, Equity Operations @ Dropbox",
+              "\u2717 Terri Lomax \u00b7 Senior Customer Success Manager @ Zendesk"
+            ]
+          },
+          {
+            "query": "ex-PwC alumni",
+            "delta": 0.031,
+            "vector+lexical+graph rerank=mongodb/rerank-2.5@20": 0.125,
+            "vector+lexical+graph": 0.094,
+            "top_vector+lexical+graph rerank=mongodb/rerank-2.5@20": [
+              "\u2713 Laura Guilbert \u00b7 Head of Data Science & Analytics @ Mainstay",
+              "\u2717 Alex Southworth \u00b7 Advisor @ Jetson",
+              "\u2713 Reema Mitra \u00b7 Board Member @ Bring Change to Mind (BC2M)"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Sachin Chopra \u00b7 Staff Product Manager @ Checkr, Inc.",
+              "\u2713 Kevin Rauen \u00b7 Director, Equity Operations @ Dropbox",
+              "\u2717 Shuyang Du \u00b7 Member of Technical Staff @ OpenAI"
+            ]
+          }
+        ],
+        "losses": [
+          {
+            "query": "Tanvi Kothari's colleagues at Webflow",
+            "delta": -0.2,
+            "vector+lexical+graph rerank=mongodb/rerank-2.5@20": 0.8,
+            "vector+lexical+graph": 1.0,
+            "top_vector+lexical+graph rerank=mongodb/rerank-2.5@20": [
+              "\u2713 Vivian Hoang \u00b7 SEO Lead @ Webflow",
+              "\u2717 Tanvi Kothari \u00b7 Senior Engineering Manager, Data @ Webflow",
+              "\u2713 Vlad Magdalin \u00b7 Co-founder & Chief Innovation Officer @ Webflow"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Vivian Hoang \u00b7 SEO Lead @ Webflow",
+              "\u2713 Vlad Magdalin \u00b7 Co-founder & Chief Innovation Officer @ Webflow",
+              "\u2713 Kayla Rosen \u00b7 Senior Revenue Enablement Program Manager, Revenue Excellence @ Webflow"
+            ]
+          },
+          {
+            "query": "Lauren M.'s colleagues at Cisco Meraki",
+            "delta": -0.143,
+            "vector+lexical+graph rerank=mongodb/rerank-2.5@20": 0.571,
+            "vector+lexical+graph": 0.714,
+            "top_vector+lexical+graph rerank=mongodb/rerank-2.5@20": [
+              "\u2717 Lauren M. \u00b7 Select Account Executive - West @ Cisco Meraki",
+              "\u2713 Philip Coburn \u00b7 Demo Engineer @ Cisco Meraki",
+              "\u2713 Oren Brigg \u00b7 Product Manager, API and ecosystem @ Cisco Meraki"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Philip Coburn \u00b7 Demo Engineer @ Cisco Meraki",
+              "\u2713 Oren Brigg \u00b7 Product Manager, API and ecosystem @ Cisco Meraki",
+              "\u2713 Alex Katsman \u00b7 Director of Product Management @ Cisco Meraki"
+            ]
+          }
+        ]
+      }
+    },
+    "synthetic company/graph": {
+      "vector+lexical+graph rerank=cohere/rerank-5-fast@20": {
+        "metric": "R@5",
+        "wins": [],
+        "losses": [
+          {
+            "query": "companies that hired former Cognizant Technology Solutions employees",
+            "delta": -0.167,
+            "vector+lexical+graph rerank=cohere/rerank-5-fast@20": 0.333,
+            "vector+lexical+graph": 0.5,
+            "top_vector+lexical+graph rerank=cohere/rerank-5-fast@20": [
+              "\u2713 Salesforce \u00b7 Software Development",
+              "\u2717 Docusign \u00b7 Software Development",
+              "\u2717 Databricks \u00b7 Software Development"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Salesforce \u00b7 Software Development",
+              "\u2717 Databricks \u00b7 Software Development",
+              "\u2717 Docusign \u00b7 Software Development"
+            ]
+          }
+        ]
+      },
+      "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": {
+        "metric": "R@5",
+        "wins": [
+          {
+            "query": "companies that hired former Salesforce employees",
+            "delta": 0.02,
+            "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": 0.098,
+            "vector+lexical+graph": 0.078,
+            "top_vector+lexical+graph rerank=mongodb/rerank-3-lite@20": [
+              "\u2713 Databricks \u00b7 Software Development",
+              "\u2713 Okta \u00b7 Software Development",
+              "\u2713 DoorDash \u00b7 Software Development"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 DoorDash \u00b7 Software Development",
+              "\u2713 Airbnb \u00b7 Software Development",
+              "\u2713 Databricks \u00b7 Software Development"
+            ]
+          }
+        ],
+        "losses": [
+          {
+            "query": "companies that hired former Cognizant Technology Solutions employees",
+            "delta": -0.167,
+            "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": 0.333,
+            "vector+lexical+graph": 0.5,
+            "top_vector+lexical+graph rerank=mongodb/rerank-3-lite@20": [
+              "\u2713 Salesforce \u00b7 Software Development",
+              "\u2717 Databricks \u00b7 Software Development",
+              "\u2717 Docusign \u00b7 Software Development"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Salesforce \u00b7 Software Development",
+              "\u2717 Databricks \u00b7 Software Development",
+              "\u2717 Docusign \u00b7 Software Development"
+            ]
+          },
+          {
+            "query": "companies with ex-Georgia Institute of Technology people on staff",
+            "delta": -0.091,
+            "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": 0.091,
+            "vector+lexical+graph": 0.182,
+            "top_vector+lexical+graph rerank=mongodb/rerank-3-lite@20": [
+              "\u2717 Scale AI \u00b7 Software Development",
+              "\u2717 Handshake \u00b7 Software Development",
+              "\u2717 Salesforce \u00b7 Software Development"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Uber \u00b7 Internet Marketplace Platforms",
+              "\u2717 Salesforce \u00b7 Software Development",
+              "\u2713 Stealth Startup \u00b7 Technology, Information and Internet"
+            ]
+          }
+        ]
+      },
+      "vector+lexical+graph rerank=mongodb/rerank-2.5@20": {
+        "metric": "R@5",
+        "wins": [
+          {
+            "query": "companies that hired former Salesforce employees",
+            "delta": 0.02,
+            "vector+lexical+graph rerank=mongodb/rerank-2.5@20": 0.098,
+            "vector+lexical+graph": 0.078,
+            "top_vector+lexical+graph rerank=mongodb/rerank-2.5@20": [
+              "\u2713 Airbnb \u00b7 Software Development",
+              "\u2713 Autodesk \u00b7 Software Development",
+              "\u2713 DoorDash \u00b7 Software Development"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 DoorDash \u00b7 Software Development",
+              "\u2713 Airbnb \u00b7 Software Development",
+              "\u2713 Databricks \u00b7 Software Development"
+            ]
+          }
+        ],
+        "losses": [
+          {
+            "query": "companies that hired former Cognizant Technology Solutions employees",
+            "delta": -0.333,
+            "vector+lexical+graph rerank=mongodb/rerank-2.5@20": 0.167,
+            "vector+lexical+graph": 0.5,
+            "top_vector+lexical+graph rerank=mongodb/rerank-2.5@20": [
+              "\u2713 Salesforce \u00b7 Software Development",
+              "\u2717 Docusign \u00b7 Software Development",
+              "\u2717 Databricks \u00b7 Software Development"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Salesforce \u00b7 Software Development",
+              "\u2717 Databricks \u00b7 Software Development",
+              "\u2717 Docusign \u00b7 Software Development"
+            ]
+          },
+          {
+            "query": "companies with ex-Georgia Institute of Technology people on staff",
+            "delta": -0.182,
+            "vector+lexical+graph rerank=mongodb/rerank-2.5@20": 0.0,
+            "vector+lexical+graph": 0.182,
+            "top_vector+lexical+graph rerank=mongodb/rerank-2.5@20": [
+              "\u2717 Salesforce \u00b7 Software Development",
+              "\u2717 Uber \u00b7 Internet Marketplace Platforms",
+              "\u2717 Handshake \u00b7 Software Development"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Uber \u00b7 Internet Marketplace Platforms",
+              "\u2717 Salesforce \u00b7 Software Development",
+              "\u2713 Stealth Startup \u00b7 Technology, Information and Internet"
+            ]
+          }
+        ]
+      }
+    },
+    "role_semantic": {
+      "vector+lexical+graph rerank=cohere/rerank-5-fast@20": {
+        "metric": "R@5",
+        "wins": [
+          {
+            "query": "ex-LinkedIn sales leaders",
+            "delta": 0.667,
+            "vector+lexical+graph rerank=cohere/rerank-5-fast@20": 0.667,
+            "vector+lexical+graph": 0.0,
+            "top_vector+lexical+graph rerank=cohere/rerank-5-fast@20": [
+              "\u2717 Kayla Rosen \u00b7 Senior Revenue Enablement Program Manager, Revenue Excellence @ Webflow",
+              "\u2717 Walfre Cruz \u00b7 Manager, Outcomes Architects @ Notion",
+              "\u2713 April Campbell \u00b7 Director, Revenue and Customer Systems @ Checkr, Inc."
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Kayla Rosen \u00b7 Senior Revenue Enablement Program Manager, Revenue Excellence @ Webflow",
+              "\u2717 Walfre Cruz \u00b7 Manager, Outcomes Architects @ Notion",
+              "\u2717 David Sakamoto \u00b7 SVP of Customer Success @ Sigma"
+            ]
+          },
+          {
+            "query": "sales leaders at Databricks",
+            "delta": 0.5,
+            "vector+lexical+graph rerank=cohere/rerank-5-fast@20": 1.0,
+            "vector+lexical+graph": 0.5,
+            "top_vector+lexical+graph rerank=cohere/rerank-5-fast@20": [
+              "\u2713 Ozii Obiyo \u00b7 Sales Leader, Startups @ Databricks",
+              "\u2713 Johnny Khoury \u00b7 Vice President, Digital Natives @ Databricks",
+              "\u2717 Vidhi Agrawal \u00b7 Director, Commercialization @ Databricks"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Vidhi Agrawal \u00b7 Director, Commercialization @ Databricks",
+              "\u2713 Ozii Obiyo \u00b7 Sales Leader, Startups @ Databricks",
+              "\u2717 Michael Vincent \u00b7 Sales Enablement Manager - Field Onboarding @ Databricks"
+            ]
+          },
+          {
+            "query": "customer success people at Salesforce",
+            "delta": 0.286,
+            "vector+lexical+graph rerank=cohere/rerank-5-fast@20": 0.429,
+            "vector+lexical+graph": 0.143,
+            "top_vector+lexical+graph rerank=cohere/rerank-5-fast@20": [
+              "\u2713 Jenny Waclawski \u00b7 Senior Director, Account Success for Slack @ Salesforce",
+              "\u2717 Jazmyne Dodd \u00b7 Senior Manager, Brand Engagement Strategy @ Salesforce",
+              "\u2717 Shirin Birjandi \u00b7 ISV Senior Partner Success Manager @ Salesforce.org"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Bobby Jania \u00b7 CMO, Marketing Cloud @ Salesforce",
+              "\u2717 Shirin Birjandi \u00b7 ISV Senior Partner Success Manager @ Salesforce.org",
+              "\u2713 Christian Morgan \u00b7 Success Architect Director @ Salesforce"
+            ]
+          }
+        ],
+        "losses": [
+          {
+            "query": "ex-Uber data and analytics people",
+            "delta": -0.1,
+            "vector+lexical+graph rerank=cohere/rerank-5-fast@20": 0.2,
+            "vector+lexical+graph": 0.3,
+            "top_vector+lexical+graph rerank=cohere/rerank-5-fast@20": [
+              "\u2717 Brady Watkinson \u00b7 Senior Software Engineer @ Zip",
+              "\u2713 Yijun Z. \u00b7 Founding Engineer @ Dealops",
+              "\u2713 Pablo Felgueres \u00b7 Research Engineer @ Harvey"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Brady Watkinson \u00b7 Senior Software Engineer @ Zip",
+              "\u2713 Pablo Felgueres \u00b7 Research Engineer @ Harvey",
+              "\u2713 DPhil. Gabriel Durkin \u00b7 Senior Manager @ Google"
+            ]
+          },
+          {
+            "query": "ex-Google product leaders",
+            "delta": -0.091,
+            "vector+lexical+graph rerank=cohere/rerank-5-fast@20": 0.091,
+            "vector+lexical+graph": 0.182,
+            "top_vector+lexical+graph rerank=cohere/rerank-5-fast@20": [
+              "\u2717 Calvin Chang \u00b7 Director of Product Marketing @ GitHub",
+              "\u2717 Toria Emery \u00b7 Senior Principal UX & Content Designer Freelance @ Autodesk",
+              "\u2717 Himanshu Vasishth \u00b7 Head of Coda Product Engineering @ Grammarly"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Calvin Chang \u00b7 Director of Product Marketing @ GitHub",
+              "\u2717 Himanshu Vasishth \u00b7 Head of Coda Product Engineering @ Grammarly",
+              "\u2717 Darren Delaye \u00b7 Principal Product Designer @ DoorDash"
+            ]
+          },
+          {
+            "query": "ex-Amazon product leaders",
+            "delta": -0.091,
+            "vector+lexical+graph rerank=cohere/rerank-5-fast@20": 0.091,
+            "vector+lexical+graph": 0.182,
+            "top_vector+lexical+graph rerank=cohere/rerank-5-fast@20": [
+              "\u2717 Shyam Sundar \u00b7 Head of Engineering, data & AI @ Stord",
+              "\u2717 Su Kyeong Ku \u00b7 Principal Product Designer (Founding member) @ PricerQX",
+              "\u2717 Melinda Yang \u00b7 Senior Product Designer @ Eventbrite"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Brendan Berry \u00b7 Director of Product Management @ Chime",
+              "\u2717 Shyam Sundar \u00b7 Head of Engineering, data & AI @ Stord",
+              "\u2713 Shiv Ramanna \u00b7 Senior Director, Product Management - AgentForce @ Salesforce"
+            ]
+          }
+        ]
+      },
+      "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": {
+        "metric": "R@5",
+        "wins": [
+          {
+            "query": "ex-LinkedIn sales leaders",
+            "delta": 0.667,
+            "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": 0.667,
+            "vector+lexical+graph": 0.0,
+            "top_vector+lexical+graph rerank=mongodb/rerank-3-lite@20": [
+              "\u2717 Kayla Rosen \u00b7 Senior Revenue Enablement Program Manager, Revenue Excellence @ Webflow",
+              "\u2717 Walfre Cruz \u00b7 Manager, Outcomes Architects @ Notion",
+              "\u2717 Veronica Pe\u00f1a \u00b7 Customer Success Manager @ Notion"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Kayla Rosen \u00b7 Senior Revenue Enablement Program Manager, Revenue Excellence @ Webflow",
+              "\u2717 Walfre Cruz \u00b7 Manager, Outcomes Architects @ Notion",
+              "\u2717 David Sakamoto \u00b7 SVP of Customer Success @ Sigma"
+            ]
+          },
+          {
+            "query": "sales leaders at Databricks",
+            "delta": 0.5,
+            "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": 1.0,
+            "vector+lexical+graph": 0.5,
+            "top_vector+lexical+graph rerank=mongodb/rerank-3-lite@20": [
+              "\u2713 Ozii Obiyo \u00b7 Sales Leader, Startups @ Databricks",
+              "\u2717 Vidhi Agrawal \u00b7 Director, Commercialization @ Databricks",
+              "\u2713 Johnny Khoury \u00b7 Vice President, Digital Natives @ Databricks"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Vidhi Agrawal \u00b7 Director, Commercialization @ Databricks",
+              "\u2713 Ozii Obiyo \u00b7 Sales Leader, Startups @ Databricks",
+              "\u2717 Michael Vincent \u00b7 Sales Enablement Manager - Field Onboarding @ Databricks"
+            ]
+          },
+          {
+            "query": "go-to-market people at DoorDash",
+            "delta": 0.5,
+            "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": 1.0,
+            "vector+lexical+graph": 0.5,
+            "top_vector+lexical+graph rerank=mongodb/rerank-3-lite@20": [
+              "\u2717 Danielle Gonzalez \u00b7 Lead Program Manager, Recruiting Operations @ DoorDash",
+              "\u2717 Nandita Rao Narla \u00b7 Director, Privacy and Product Compliance @ DoorDash",
+              "\u2713 Julia Braginsky \u00b7 Senior Manager, New Verticals @ DoorDash"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Nandita Rao Narla \u00b7 Director, Privacy and Product Compliance @ DoorDash",
+              "\u2713 Julia Braginsky \u00b7 Senior Manager, New Verticals @ DoorDash",
+              "\u2717 Angel Lee \u00b7 Senior Product Manager @ DoorDash"
+            ]
+          }
+        ],
+        "losses": [
+          {
+            "query": "ex-Google product leaders",
+            "delta": -0.091,
+            "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": 0.091,
+            "vector+lexical+graph": 0.182,
+            "top_vector+lexical+graph rerank=mongodb/rerank-3-lite@20": [
+              "\u2717 Calvin Chang \u00b7 Director of Product Marketing @ GitHub",
+              "\u2717 Himanshu Vasishth \u00b7 Head of Coda Product Engineering @ Grammarly",
+              "\u2717 Darren Delaye \u00b7 Principal Product Designer @ DoorDash"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Calvin Chang \u00b7 Director of Product Marketing @ GitHub",
+              "\u2717 Himanshu Vasishth \u00b7 Head of Coda Product Engineering @ Grammarly",
+              "\u2717 Darren Delaye \u00b7 Principal Product Designer @ DoorDash"
+            ]
+          },
+          {
+            "query": "ex-Amazon product leaders",
+            "delta": -0.091,
+            "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": 0.091,
+            "vector+lexical+graph": 0.182,
+            "top_vector+lexical+graph rerank=mongodb/rerank-3-lite@20": [
+              "\u2717 Shyam Sundar \u00b7 Head of Engineering, data & AI @ Stord",
+              "\u2717 Melinda Yang \u00b7 Senior Product Designer @ Eventbrite",
+              "\u2717 Su Kyeong Ku \u00b7 Principal Product Designer (Founding member) @ PricerQX"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Brendan Berry \u00b7 Director of Product Management @ Chime",
+              "\u2717 Shyam Sundar \u00b7 Head of Engineering, data & AI @ Stord",
+              "\u2713 Shiv Ramanna \u00b7 Senior Director, Product Management - AgentForce @ Salesforce"
+            ]
+          },
+          {
+            "query": "technical founders who went to Stanford",
+            "delta": -0.026,
+            "vector+lexical+graph rerank=mongodb/rerank-3-lite@20": 0.079,
+            "vector+lexical+graph": 0.105,
+            "top_vector+lexical+graph rerank=mongodb/rerank-3-lite@20": [
+              "\u2713 Kyle Duchynski \u00b7 Co-Founder @ Stealth Startup",
+              "\u2713 Nathan Fenner \u00b7 Co-Founder @ Afresh",
+              "\u2713 Anjney Midha \u00b7 Founder & Member of Scaling Staff @ AMP PBC"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Kyle Duchynski \u00b7 Co-Founder @ Stealth Startup",
+              "\u2713 Amrit Saxena \u00b7 Founder, Chief Executive Officer @ SaxeCap",
+              "\u2713 Nathan Fenner \u00b7 Co-Founder @ Afresh"
+            ]
+          }
+        ]
+      },
+      "vector+lexical+graph rerank=mongodb/rerank-2.5@20": {
+        "metric": "R@5",
+        "wins": [
+          {
+            "query": "sales leaders at Databricks",
+            "delta": 0.5,
+            "vector+lexical+graph rerank=mongodb/rerank-2.5@20": 1.0,
+            "vector+lexical+graph": 0.5,
+            "top_vector+lexical+graph rerank=mongodb/rerank-2.5@20": [
+              "\u2713 Ozii Obiyo \u00b7 Sales Leader, Startups @ Databricks",
+              "\u2717 Vidhi Agrawal \u00b7 Director, Commercialization @ Databricks",
+              "\u2713 Johnny Khoury \u00b7 Vice President, Digital Natives @ Databricks"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Vidhi Agrawal \u00b7 Director, Commercialization @ Databricks",
+              "\u2713 Ozii Obiyo \u00b7 Sales Leader, Startups @ Databricks",
+              "\u2717 Michael Vincent \u00b7 Sales Enablement Manager - Field Onboarding @ Databricks"
+            ]
+          },
+          {
+            "query": "ex-LinkedIn sales leaders",
+            "delta": 0.333,
+            "vector+lexical+graph rerank=mongodb/rerank-2.5@20": 0.333,
+            "vector+lexical+graph": 0.0,
+            "top_vector+lexical+graph rerank=mongodb/rerank-2.5@20": [
+              "\u2717 Kayla Rosen \u00b7 Senior Revenue Enablement Program Manager, Revenue Excellence @ Webflow",
+              "\u2717 Walfre Cruz \u00b7 Manager, Outcomes Architects @ Notion",
+              "\u2713 April Campbell \u00b7 Director, Revenue and Customer Systems @ Checkr, Inc."
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Kayla Rosen \u00b7 Senior Revenue Enablement Program Manager, Revenue Excellence @ Webflow",
+              "\u2717 Walfre Cruz \u00b7 Manager, Outcomes Architects @ Notion",
+              "\u2717 David Sakamoto \u00b7 SVP of Customer Success @ Sigma"
+            ]
+          },
+          {
+            "query": "engineering leadership at Meta",
+            "delta": 0.25,
+            "vector+lexical+graph rerank=mongodb/rerank-2.5@20": 0.75,
+            "vector+lexical+graph": 0.5,
+            "top_vector+lexical+graph rerank=mongodb/rerank-2.5@20": [
+              "\u2713 Hao Huang \u00b7 Engineering Lead @ Meta",
+              "\u2713 Yogesh Upadhyay \u00b7 Engineering Manager - AI Infra @ Meta",
+              "\u2717 Joona Rahko \u00b7 Staff Engineer @ Meta"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Hao Huang \u00b7 Engineering Lead @ Meta",
+              "\u2713 Yogesh Upadhyay \u00b7 Engineering Manager - AI Infra @ Meta",
+              "\u2717 Joona Rahko \u00b7 Staff Engineer @ Meta"
+            ]
+          }
+        ],
+        "losses": [
+          {
+            "query": "ex-Google product leaders",
+            "delta": -0.091,
+            "vector+lexical+graph rerank=mongodb/rerank-2.5@20": 0.091,
+            "vector+lexical+graph": 0.182,
+            "top_vector+lexical+graph rerank=mongodb/rerank-2.5@20": [
+              "\u2717 Calvin Chang \u00b7 Director of Product Marketing @ GitHub",
+              "\u2717 Himanshu Vasishth \u00b7 Head of Coda Product Engineering @ Grammarly",
+              "\u2717 Darren Delaye \u00b7 Principal Product Designer @ DoorDash"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2717 Calvin Chang \u00b7 Director of Product Marketing @ GitHub",
+              "\u2717 Himanshu Vasishth \u00b7 Head of Coda Product Engineering @ Grammarly",
+              "\u2717 Darren Delaye \u00b7 Principal Product Designer @ DoorDash"
+            ]
+          },
+          {
+            "query": "ex-Amazon product leaders",
+            "delta": -0.091,
+            "vector+lexical+graph rerank=mongodb/rerank-2.5@20": 0.091,
+            "vector+lexical+graph": 0.182,
+            "top_vector+lexical+graph rerank=mongodb/rerank-2.5@20": [
+              "\u2717 Shyam Sundar \u00b7 Head of Engineering, data & AI @ Stord",
+              "\u2717 Su Kyeong Ku \u00b7 Principal Product Designer (Founding member) @ PricerQX",
+              "\u2717 Melinda Yang \u00b7 Senior Product Designer @ Eventbrite"
+            ],
+            "top_vector+lexical+graph": [
+              "\u2713 Brendan Berry \u00b7 Director of Product Management @ Chime",
+              "\u2717 Shyam Sundar \u00b7 Head of Engineering, data & AI @ Stord",
+              "\u2713 Shiv Ramanna \u00b7 Senior Director, Product Management - AgentForce @ Salesforce"
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
