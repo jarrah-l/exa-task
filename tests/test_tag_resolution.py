@@ -43,7 +43,7 @@ class FakeEmbed:
 
 
 def _plan(*pairs):
-    return QueryPlan(query="q", constraints=[Constraint(field=f, op=Op.MATCH, value=v) for f, v in pairs])
+    return QueryPlan(query="q", target="person", constraints=[Constraint(field=f, op=Op.MATCH, value=v) for f, v in pairs])
 
 
 def test_match_orders_thresholds_and_caps(tmp_path):

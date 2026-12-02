@@ -8,12 +8,12 @@ from peoplesearch.core.ranking import fuse
 from peoplesearch.domain.people.catalog import CATALOG, ENTITIES
 from peoplesearch.domain.people.gazetteer import Gazetteer
 from peoplesearch.domain.people.graph import compile_company_query
-from peoplesearch.domain.people.prompts import EXAMPLES, GUIDANCE
+from peoplesearch.domain.people import PROMPT
 
 
 def _domain() -> Domain:
     return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, fallback_parser=None, resolver=None,
-                  llm_guidance=GUIDANCE, llm_examples=EXAMPLES)
+                  llm_guidance=PROMPT.guidance, llm_examples=PROMPT.examples, llm_kind_notes=PROMPT.kind_notes)
 
 
 def test_validation_keeps_aggregates_only_on_countable_fields():

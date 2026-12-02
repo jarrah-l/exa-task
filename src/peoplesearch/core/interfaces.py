@@ -121,4 +121,4 @@ class QueryParser(Protocol):
 
 class Resolver(Protocol):
     def resolve(self, plan: QueryPlan) -> QueryPlan:
-        """Attach entity ids to constraint values (e.g. company names -> company keys)."""
+        """Attach entity ids to constraint values (names -> record keys)."""

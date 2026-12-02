@@ -1,0 +1,260 @@
+# Entity types and searchable fields of the people + companies corpus (loaded by core/schema_config.py).
+#
+# Each field says which backend evaluates it (graph | text | expand), how it may be queried (ops: in,
+# match, range, similar), which entity types it constrains, and its kind, which decides how a query
+# concept is resolved against the data (see core/catalog.py FieldKind). The LLM prompt is rendered
+# from this file. A new graph field also needs its condition in domain/people/graph.py.
+#
+# Fields sharing a scope must hold on the same related record: "job" (one position), "education"
+# (one degree), "staff" (one of a company's current people).
+
+default_target = "person"
+
+[entities.person]
+description = "individual people (profiles, employees, executives...)"
+collection = "person_chunks"
+# Profile chunks describe the person now; position chunks carry their own is_current.
+temporal_where = { current = "is_current = true", past = "is_current = false", former = "is_current = false" }
+
+[entities.company]
+description = "companies / organisations"
+collection = "company_docs"
+# Only real company records are results; stub employers exist for joins and expansion only.
+text_where = "in_corpus = true"
+
+# ---- person: employment (all fields in scope "job" must match the same position) ----
+[[fields]]
+name = "employer"
+backend = "graph"
+description = "company the person works/worked at"
+ops = ["in"]
+targets = ["person"]
+scope = "job"
+temporal = true
+example = '["Google"]'
+kind = "entity"
+
+# The role is matched semantically (embeddings + BM25 over job and profile text), not by title
+# keywords, so "sales leader" finds "VP, Commercial Sales" without enumerating title variants.
+[[fields]]
+name = "title"
+backend = "text"
+description = "the role/job the person does, as the user phrased it (matched semantically)"
+ops = ["match"]
+targets = ["person"]
+scope = "job"
+temporal = true
+example = '["backend engineer"]'
+kind = "text"
+
+[[fields]]
+name = "seniority"
+backend = "graph"
+description = "seniority level of the role"
+ops = ["in"]
+targets = ["person"]
+scope = "job"
+temporal = true
+kind = "closed"
+# Fallback list; the prompt shows the data's own values (field_stats.json) once ingested.
+allowed_values = ["C-Level", "President/Vice President", "Vice President", "Founder", "Owner", "Partner",
+                  "Head", "Director", "Manager", "Senior", "Specialist", "Intern"]
+
+[[fields]]
+name = "function"
+backend = "graph"
+description = "department/function of the role"
+ops = ["in"]
+targets = ["person"]
+scope = "job"
+temporal = true
+kind = "closed"
+allowed_values = ["Engineering and Technical", "General Management", "Marketing", "Sales", "Consulting",
+                  "Product", "Finance & Accounting", "Design", "Operations", "Education", "Research",
+                  "Project Management", "Human Resources", "Legal", "Customer Service", "Administrative",
+                  "Medical", "Real Estate", "Trades", "Other"]
+
+[[fields]]
+name = "employer_industry"
+backend = "graph"
+description = "industry keywords of the employer"
+ops = ["match"]
+targets = ["person"]
+scope = "job"
+temporal = true
+example = '["insurance"]'
+kind = "tags"
+vocab = "company_tags"
+
+[[fields]]
+name = "employer_size"
+backend = "graph"
+description = "employer headcount range"
+ops = ["range"]
+targets = ["person"]
+scope = "job"
+temporal = true
+example = "[50, 500]"
+kind = "number"
+
+# ---- person: education ----
+[[fields]]
+name = "school"
+backend = "graph"
+description = "school/university attended"
+ops = ["in"]
+targets = ["person"]
+scope = "education"
+example = '["Stanford University"]'
+kind = "entity"
+
+[[fields]]
+name = "degree"
+backend = "graph"
+description = "degree keywords"
+ops = ["match"]
+targets = ["person"]
+scope = "education"
+example = '["phd", "doctor"]'
+kind = "text"
+
+[[fields]]
+name = "graduation_year"
+backend = "graph"
+description = "year range the education ended"
+ops = ["range"]
+targets = ["person"]
+scope = "education"
+example = "[2000, 2010]"
+kind = "number"
+
+# ---- person: profile ----
+[[fields]]
+name = "location"
+backend = "graph"
+description = "where the person is based (city, region, country)"
+ops = ["match"]
+targets = ["person"]
+example = '["berlin"]'
+kind = "place"
+
+[[fields]]
+name = "years_experience"
+backend = "graph"
+description = "total years of work experience, in years"
+ops = ["range"]
+targets = ["person"]
+example = "[5, null]"
+kind = "number"
+
+# ---- company ----
+[[fields]]
+name = "industry"
+backend = "graph"
+description = "company industry/category keywords"
+ops = ["match"]
+targets = ["company"]
+example = '["insurance"]'
+kind = "tags"
+vocab = "company_tags"
+
+[[fields]]
+name = "headcount"
+backend = "graph"
+description = "company employee count range"
+ops = ["range"]
+targets = ["company"]
+kind = "number"
+
+[[fields]]
+name = "founded_year"
+backend = "graph"
+description = "year range the company was founded"
+ops = ["range"]
+targets = ["company"]
+kind = "number"
+
+[[fields]]
+name = "total_funding"
+backend = "graph"
+description = "total funding raised in USD"
+ops = ["range"]
+targets = ["company"]
+example = "[2000000, null]"
+kind = "number"
+
+[[fields]]
+name = "revenue"
+backend = "graph"
+description = "annual revenue in USD"
+ops = ["range"]
+targets = ["company"]
+kind = "number"
+
+[[fields]]
+name = "company_location"
+backend = "graph"
+description = "where the company is headquartered"
+ops = ["match"]
+targets = ["company"]
+kind = "place"
+
+[[fields]]
+name = "company"
+backend = "graph"
+description = "specific companies by name"
+ops = ["in"]
+targets = ["company"]
+kind = "entity"
+
+# Companies described through their people ("companies that hired ex-Uber engineers").
+[[fields]]
+name = "staff_past_employer"
+backend = "graph"
+description = "a current employee previously worked at one of these companies"
+ops = ["in"]
+targets = ["company"]
+scope = "staff"
+example = '["Uber"]'
+kind = "entity"
+
+[[fields]]
+name = "staff_school"
+backend = "graph"
+description = "a current employee attended one of these schools"
+ops = ["in"]
+targets = ["company"]
+scope = "staff"
+example = '["Stanford University"]'
+kind = "entity"
+
+[[fields]]
+name = "founder_school"
+backend = "graph"
+description = "a current founder attended one of these schools"
+ops = ["in"]
+targets = ["company"]
+scope = "staff"
+example = '["Stanford University"]'
+kind = "entity"
+
+# ---- either: resolved by searching company descriptions, then joined in the graph ----
+[[fields]]
+name = "similar_company"
+backend = "expand"
+description = "companies similar to an example company (give its name and a one-line description)"
+ops = ["similar"]
+targets = ["person", "company"]
+temporal = true
+example = '{"name": "Duolingo", "description": "language-learning app"}'
+kind = "exemplar"
+expansion = { collection = "company_docs", rewrite_to = { person = "employer", company = "company" } }
+
+# ---- free text ----
+[[fields]]
+name = "topic"
+backend = "text"
+description = "skills, topics, products, things worked on or written about"
+ops = ["match"]
+targets = ["person", "company"]
+kind = "text"

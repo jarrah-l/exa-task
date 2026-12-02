@@ -6,8 +6,8 @@ default. Format (JSON), a list of groups; a group is either a plain list of name
 every field, or an object restricting it to some fields:
 
     [
-      ["Facebook", "Meta"],
-      {"fields": ["school", "staff_school"], "same": ["UC Berkeley", "Cal"]}
+      ["Old Name", "New Name"],
+      {"fields": ["some_field"], "same": ["Full Name", "Nickname"]}
     ]
 
 Expansion adds the other names of a group to a constraint's list value before resolution, so entity
