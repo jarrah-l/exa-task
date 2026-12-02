@@ -80,6 +80,41 @@ SECTORS = {
     "gaming": "makes video games or gaming technology",
 }
 
+# Short, colloquial company concepts as users type them. Text -> what the judge checks.
+SHORT_CONCEPTS = {
+    "ai companies": "builds AI or machine-learning products or models as its core business",
+    "ai startups": "is a startup whose core product is AI or machine learning",
+    "fintech": "builds financial technology (payments, banking, lending, investing or insurance software)",
+    "crypto": "works in crypto, blockchain or web3",
+    "climate tech": "works on climate, clean energy, decarbonisation or sustainability technology",
+    "healthtech": "builds technology for healthcare or health",
+    "edtech": "builds technology for education or learning",
+    "devtools": "builds tools or infrastructure for software developers",
+    "saas companies": "sells software as a subscription service",
+    "robotics companies": "builds robots or robotics technology",
+    "biotech startups": "is a biotechnology or life-sciences startup",
+    "vc firms": "is a venture capital firm",
+    "consumer apps": "builds apps or products used directly by consumers",
+}
+
+# Vague size words, each pinned to an explicit employee range the pool applies exactly.
+VAGUE_SIZES = {"large": (1001, 10**7), "big": (1001, 10**7), "small": (1, 49), "tiny": (1, 10)}
+
+# Colloquial names for some roles, so queries aren't all in the canonical wording.
+ROLE_SLANG = {
+    "software engineers": ["devs", "SWEs", "engineers", "developers"],
+    "product managers": ["PMs", "product people"],
+    "machine learning engineers": ["ML engineers", "AI engineers", "ML folks"],
+    "account executives": ["AEs", "salespeople"],
+    "designers": ["product designers", "UX people"],
+    "recruiters": ["talent acquisition folks"],
+    "data scientists": ["data people"],
+    "lawyers": ["attorneys"],
+}
+
+# "Experienced" pinned to a number the judge can check from job dates.
+EXPERIENCED_YEARS = 8
+
 SIZE_BANDS = [("small (under 50 people)", 1, 49), ("mid-sized (50 to 500 employees)", 50, 500),
               ("large (over 1000 employees)", 1001, 10**7)]
 
@@ -191,7 +226,8 @@ class Generator:
     def past_then_current(self, n: int):
         pairs = Counter((a, b) for p in self.people for a in p.past_companies for b in p.current_companies
                         if a not in NOT_COMPANIES and b not in NOT_COMPANIES)
-        candidates = sorted(pair for pair, c in pairs.items() if c >= 2)
+        # "Docusign" then "DocuSign" is one company spelled two ways, not a move.
+        candidates = sorted(pair for pair, c in pairs.items() if c >= 2 and pair[0].lower() != pair[1].lower())
         self.rng.shuffle(candidates)
         for past, now in candidates[:n * 2]:
             if self.count("past_then_current") >= n:
@@ -232,7 +268,9 @@ class Generator:
                          [criterion], {"kind": "all"})
 
     def role_seniority(self, n: int):
-        for role, criterion in self.sample_dict(ROLES, self.target(n)):
+        # Roles that already imply a level ("sales leaders", "founders") make redundant queries.
+        plain = {r: c for r, c in ROLES.items() if not r.endswith(("leaders", "managers")) and r not in ("founders", "investors")}
+        for role, criterion in self.sample_dict(plain, self.target(n)):
             level, level_criterion = self.pick(list(SENIORITY.items()))
             self.pending("text", "role_seniority", f"{level} {role}", [criterion, level_criterion], {"kind": "all"})
 
@@ -272,7 +310,31 @@ class Generator:
             self.pending("hybrid", "seniority_in_sector", f"{label} in {sector}",
                          [criterion, f"their current employer {sector_criterion}"], {"kind": "all"})
 
+    def role_experienced(self, n: int):
+        """Vague qualifier + colloquial role, e.g. "experienced devs"."""
+        for role, criterion in self.sample_dict(ROLES, self.target(n)):
+            name = self.pick(ROLE_SLANG.get(role, [role]))
+            word = self.pick(["experienced", "seasoned", "veteran"])
+            self.pending("text", "role_experienced", f"{word} {name}",
+                         [criterion, f"has at least {EXPERIENCED_YEARS} years of professional experience in this line of "
+                                     f"work, counting from the job dates on the record"], {"kind": "all"})
+
     # ---- LLM-labelled company templates ----
+
+    def company_concept(self, n: int):
+        """Short, bare concepts as users type them: "fintech", "ai companies", "crypto"."""
+        for text, criterion in self.sample_dict(SHORT_CONCEPTS, self.target(n)):
+            self.pending("text", "company_concept", text, [f"the company {criterion}"], {"kind": "all"}, "company")
+
+    def company_vague_size(self, n: int):
+        """Vague size word + short concept, e.g. "large fintech". The size word is pinned to a range."""
+        for _ in range(self.target(n)):
+            concept, criterion = self.sample_dict(SHORT_CONCEPTS, 1)[0]
+            word, (lo, hi) = self.pick(list(VAGUE_SIZES.items()))
+            noun = concept if concept.split()[-1] in {"companies", "startups", "firms", "apps"} else f"{concept} companies"
+            self.pending("text", "company_vague_size", f"{word} {noun}",
+                         [f"the company {criterion}", f"has {lo}-{hi} employees"],
+                         {"kind": "employees", "min": lo, "max": hi}, "company")
 
     def company_sector(self, n: int):
         for sector, criterion in self.sample_dict(SECTORS, self.target(n)):
@@ -322,7 +384,8 @@ class Generator:
 # Target number of queries per LLM template after labelling; label.py trims to these.
 LLM_TARGETS = {"role": 10, "role_seniority": 10, "role_at_company": 20, "role_from_school": 15, "role_ex_company": 15,
                "role_in_sector": 15, "seniority_in_sector": 10, "company_sector": 12, "company_sector_size": 12,
-               "company_sector_founded": 12}
+               "company_sector_founded": 12, "role_experienced": 10, "company_concept": 12,
+               "company_vague_size": 10}
 
 
 def main():

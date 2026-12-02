@@ -36,6 +36,7 @@ class Company:
     size_range: str
     employees_count: int | None
     founded_year: int | None
+    blurb: str = field(default="", repr=False)  # one line on what the company does, shown on its employees' cards
     card: str = field(default="", repr=False)
     screen_card: str = field(default="", repr=False)
 
@@ -66,8 +67,13 @@ def _unique(values) -> list[str]:
     return seen
 
 
-def load_people(path: str | Path) -> dict[str, Person]:
-    """One Person per real profile: duplicates of a LinkedIn URL are dropped (see person_aliases)."""
+def load_people(path: str | Path, companies: dict | None = None) -> dict[str, Person]:
+    """One Person per real profile: duplicates of a LinkedIn URL are dropped (see person_aliases).
+
+    With `companies`, each current job on the card also says what the employer does, when the employer
+    is in the company corpus. A person record only carries its employer's coarse industry label, which
+    is too little to judge "works in climate tech" or "at a fintech".
+    """
     people = {}
     seen_urls = set()
     with open(path) as f:
@@ -93,7 +99,7 @@ def load_people(path: str | Path) -> dict[str, Person]:
                 past_companies=[c for c in past_names if c not in current_names],
                 schools=_unique(e.get("institution_name") for e in (r.get("education") or [])),
             )
-            person.card = _person_card(r)
+            person.card = _person_card(r, companies or {})
             person.screen_card = _person_screen_card(r, person)
             people[person.id] = person
     return people
@@ -133,6 +139,9 @@ def load_companies(path: str | Path) -> dict[str, Company]:
                 employees_count=_to_int(r.get("employees_count")),
                 founded_year=_to_int(r.get("founded_year")),
             )
+            keywords = [k for k in (r.get("categories_and_keywords") or []) if isinstance(k, str)]
+            c.blurb = " ".join(filter(None, [(r.get("description") or "")[:180].strip(),
+                                             f"(keywords: {', '.join(keywords[:6])})" if keywords else ""]))
             c.card = _company_card(r, c)
             c.screen_card = _company_screen_card(r, c)
             companies[c.id] = c
@@ -155,7 +164,7 @@ def _sorted_positions(r: dict) -> list[dict]:
                   key=lambda e: (_is_current(e), _to_int(e.get("date_from_year")) or 0), reverse=True)
 
 
-def _person_card(r: dict, max_positions: int = 8, max_summary_chars: int = 600) -> str:
+def _person_card(r: dict, companies: dict, max_positions: int = 8, max_summary_chars: int = 600) -> str:
     lines = [
         f"Name: {r.get('full_name') or ''}",
         f"Location: {r.get('location_full') or ''}",
@@ -167,11 +176,22 @@ def _person_card(r: dict, max_positions: int = 8, max_summary_chars: int = 600) 
     for e in _sorted_positions(r)[:max_positions]:
         when = f"{e.get('date_from') or '?'} to {e.get('date_to') or 'present'}"
         status = "CURRENT" if _is_current(e) else "past"
-        company_bits = ", ".join(
-            str(x) for x in [e.get("company_industry"), e.get("company_size_range"), e.get("company_hq_city")] if x
-        )
+        company_bits = ", ".join(str(x) for x in [
+            e.get("company_industry"), e.get("company_type"), e.get("company_size_range"),
+            ", ".join(str(x) for x in [e.get("company_hq_city"), e.get("company_hq_state"), e.get("company_hq_country")] if x),
+        ] if x)
+        role_bits = ", ".join(str(x) for x in [e.get("department"), e.get("management_level")] if x)
         where = f"; in {e['location']}" if e.get("location") else ""
-        lines.append(f"  - [{status}] {e.get('position_title')} at {e.get('company_name')} ({company_bits}); {when}{where}")
+        lines.append(f"  - [{status}] {e.get('position_title')} at {e.get('company_name')} ({company_bits}); {when}{where}"
+                     + (f"; function/level: {role_bits}" if role_bits else ""))
+        if _is_current(e):
+            # What the current employer does: its description if it's in the company corpus, else its keywords.
+            employer = companies.get(str(e.get("company_id")))
+            keywords = [k for k in (e.get("company_categories_and_keywords") or []) if isinstance(k, str)]
+            if employer and employer.blurb:
+                lines.append(f"      about {employer.name}: {employer.blurb}")
+            elif keywords:
+                lines.append(f"      {e.get('company_name')} keywords: {', '.join(keywords[:8])}")
     if r.get("education"):
         lines.append("Education:")
         for ed in r["education"]:
@@ -183,6 +203,12 @@ def _person_card(r: dict, max_positions: int = 8, max_summary_chars: int = 600) 
     if r.get("certifications"):
         names = [c.get("title") or c.get("name") for c in r["certifications"][:5] if isinstance(c, dict)]
         lines.append("Certifications: " + "; ".join(n for n in names if n))
+    skills = [s for s in (r.get("inferred_skills") or []) if isinstance(s, str)]
+    if skills:
+        lines.append("Skills: " + ", ".join(skills[:15]))
+    projects = [p.get("name") for p in (r.get("projects") or [])[:5] if isinstance(p, dict) and p.get("name")]
+    if projects:
+        lines.append("Projects: " + "; ".join(projects))
     return "\n".join(lines)
 
 
@@ -215,6 +241,16 @@ def annual_revenue_usd(r: dict) -> float | None:
     return None
 
 
+def _rounds(funding: list) -> str:
+    parts = []
+    for f in funding[-6:]:
+        if isinstance(f, dict):
+            amount = f.get("amount_raised")
+            parts.append(" ".join(str(x) for x in [f.get("type"), f.get("date") or f.get("announced_date"),
+                                                   f"${amount:,.0f}" if isinstance(amount, (int, float)) else None] if x))
+    return "; ".join(parts) or "none listed"
+
+
 def _company_card(r: dict, c: Company, max_description_chars: int = 800) -> str:
     revenue = annual_revenue_usd(r)
     funding = r.get("funding_rounds") or []
@@ -228,7 +264,7 @@ def _company_card(r: dict, c: Company, max_description_chars: int = 800) -> str:
         f"HQ: {r.get('hq_full_address') or r.get('hq_city') or ''}",
         f"Size: {c.size_range}; employees: {c.employees_count}; founded: {c.founded_year}",
         f"Annual revenue (USD): {revenue if revenue is not None else 'unknown'}",
-        f"Funding rounds: {len(funding)}; B2B: {r.get('is_b2b')}",
+        f"Funding rounds: {len(funding)} ({_rounds(funding)}); B2B: {r.get('is_b2b')}",
         f"Keywords: {', '.join(keywords[:25])}",
         f"Competitors: {', '.join(x for x in competitors if x)}",
         f"Description: {(r.get('description') or '')[:max_description_chars]}",
