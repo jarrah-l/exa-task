@@ -1,0 +1,147 @@
+<title>Query Parser Showdown</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column; the chart is the page, the table and notes back it up. */
+:root {
+  --bg: #fbfbfd; --surface: #ffffff; --fg: #1b1d24; --muted: #5d6170; --faint: #e6e7ee; --grid: #eeeff4;
+  --accent: #257de0; --dot: #8b8fa0; --zone: rgba(244,114,48,0.07); --zone-line: #d9622a;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #15161b; --surface: #1c1d23; --fg: #eceef4; --muted: #9a9eae; --faint: #2c2e37; --grid: #262830;
+  --accent: #338ced; --dot: #8a8ea0; --zone: rgba(231,102,36,0.10); --zone-line: #e76624; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #15161b; --surface: #1c1d23; --fg: #eceef4; --muted: #9a9eae; --faint: #2c2e37; --grid: #262830;
+  --accent: #338ced; --dot: #8a8ea0; --zone: rgba(231,102,36,0.10); --zone-line: #e76624; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 15px; line-height: 1.55; }
+.wrap { max-width: 880px; margin: 0 auto; padding-block: 40px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 28px; }
+h1 { font-size: 1.75rem; font-weight: 600; margin: 0; text-wrap: balance; letter-spacing: -0.01em; }
+h2 { font-size: 1.05rem; font-weight: 600; margin: 0 0 8px; }
+p { margin: 0; max-width: 68ch; }
+.lede { color: var(--muted); font-size: 1.02rem; }
+.eyebrow { font-family: var(--mono); font-size: 0.75rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.verdict { background: var(--surface); border: 1px solid var(--faint); border-radius: 10px; padding: 18px 20px; display: grid; gap: 8px; }
+.verdict strong { font-weight: 600; }
+figure { margin: 0; background: var(--surface); border: 1px solid var(--faint); border-radius: 10px; padding: 16px 12px 10px; position: relative; }
+figcaption { font-size: 0.85rem; color: var(--muted); padding: 6px 8px 2px; }
+svg text { font-family: var(--sans); }
+.tip { position: absolute; pointer-events: none; background: var(--fg); color: var(--bg); font-size: 0.8rem; padding: 8px 10px;
+  border-radius: 6px; line-height: 1.4; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.86rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--faint); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 500; color: var(--muted); font-size: 0.78rem; }
+tr.current td { font-weight: 600; }
+tr.current td:first-child::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 8px; vertical-align: 1px; }
+ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; max-width: 70ch; }
+.muted { color: var(--muted); }
+</style>
+
+<div class="wrap">
+  <header style="display:grid;gap:10px">
+    <div class="eyebrow">People search · query understanding model</div>
+    <h1>Is our query parser the best speed and quality trade-off?</h1>
+    <p class="lede">Every search starts with a language model turning the question into a structured plan. We swapped that one model across ten options, kept everything else identical, and measured how fast it answers and how good the final results are.</p>
+  </header>
+
+  <section class="verdict">
+    <div class="eyebrow">Verdict</div>
+    <p><strong>Yes. Keep gpt-oss-120b served by Cerebras, with Groq as backup.</strong> It is the fastest option by a clear margin and none of the alternatives gives reliably better results. The only model that comes close on speed (gpt-oss-20b on Groq) is no better on quality and has a slower worst case.</p>
+    <p class="muted">The models that scored a little higher (Gemini 3.5 Flash-Lite, GPT-5.4 nano, Qwen3 Next) take 2 to 3.5 times as long, so in production most of their answers would arrive after the cut-off and the search would fall back to plain keyword matching, which scores far lower.</p>
+  </section>
+
+  <figure id="fig">
+    <svg id="chart" viewBox="0 0 840 470" width="100%" role="img" aria-labelledby="chart-title"><title id="chart-title">Typical parse time against result precision for ten parser options</title></svg>
+    <div class="tip" id="tip" hidden></div>
+    <figcaption>Each dot is the median parse time; the thin line runs to the 90th percentile (the slow tail). Shaded area: slower than the 650 ms cut-off, after which the search stops waiting for the model. Hover a dot for details.</figcaption>
+  </figure>
+
+  <section>
+    <h2>All numbers</h2>
+    <div class="table-wrap"><table id="tbl">
+      <thead><tr><th>Model (host)</th><th>Median ms</th><th>90th pct ms</th><th>Over 650 ms</th><th>Precision@20</th><th>vs current</th><th>Precision@20 with cut-off</th><th>$ per 1,000 searches</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <h2>How this was measured</h2>
+    <ul>
+      <li><strong>Questions:</strong> 40 held-out test questions with known correct answers, spread evenly across 20 question types (people at a company, past employers, schools, roles in a sector, company searches and so on). These questions were never used to tune the system.</li>
+      <li><strong>Quality:</strong> Precision@20 is the share of the top 20 results that are correct. Everything after the parser (search, ranking, re-ranking) was identical for every model. With no language model at all, the same questions score 0.19.</li>
+      <li><strong>"With cut-off":</strong> what users would actually get. For any question where the model took longer than 650 ms, we substitute the no-model result, which is what the live system does.</li>
+      <li><strong>Speed:</strong> 80 timed calls per option (two passes over the 40 questions, one at a time). These were taken from a cloud machine, so absolute times differ a little from a laptop, but all options were measured side by side in the same session.</li>
+      <li><strong>Noise:</strong> with 40 questions, quality differences under about 0.04 are within noise. No option beat the current one by a margin outside that range; the largest gain, Gemini Flash-Lite at +0.03, has a 95% interval of −0.01 to +0.08.</li>
+      <li><strong>Not tested:</strong> Llama 4 and Qwen3 on Cerebras or Groq are no longer offered through our model gateway; Cerebras now serves only gpt-oss-120b there.</li>
+      <li><strong>Cost of this test:</strong> under $1.</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+const DATA = [{"name": "gpt-oss-120b (Cerebras, then Groq)", "p50": 333, "p90": 427, "miss": 0.037, "p20": 0.482, "dl": 0.469, "d": 0.0, "ci": [0.0, 0.0], "usd": 0.91}, {"name": "gpt-oss-120b (Groq)", "p50": 470, "p90": 906, "miss": 0.225, "p20": 0.471, "dl": 0.406, "d": -0.011, "ci": [-0.03, 0.0], "usd": 0.56}, {"name": "gpt-oss-120b (Google)", "p50": 777, "p90": 1132, "miss": 0.738, "p20": 0.458, "dl": 0.244, "d": -0.025, "ci": [-0.066, 0.01], "usd": 0.25}, {"name": "gpt-oss-20b (Groq)", "p50": 418, "p90": 640, "miss": 0.087, "p20": 0.469, "dl": 0.443, "d": -0.014, "ci": [-0.084, 0.045], "usd": 0.29}, {"name": "Llama 3.3 70B (Groq)", "p50": 567, "p90": 832, "miss": 0.237, "p20": 0.454, "dl": 0.367, "d": -0.029, "ci": [-0.087, 0.018], "usd": 1.31}, {"name": "Qwen3 Next 80B", "p50": 641, "p90": 1121, "miss": 0.45, "p20": 0.495, "dl": 0.465, "d": 0.013, "ci": [-0.017, 0.05], "usd": 0.38}, {"name": "Mistral Small", "p50": 845, "p90": 1200, "miss": 0.875, "p20": 0.485, "dl": 0.241, "d": 0.003, "ci": [-0.044, 0.053], "usd": 0.10}, {"name": "Gemini 3.5 Flash-Lite", "p50": 802, "p90": 937, "miss": 0.925, "p20": 0.514, "dl": 0.251, "d": 0.031, "ci": [-0.006, 0.075], "usd": 0.86}, {"name": "GPT-5.4 nano", "p50": 1174, "p90": 2927, "miss": 1.0, "p20": 0.499, "dl": 0.19, "d": 0.016, "ci": [-0.034, 0.069], "usd": 0.26}, {"name": "Claude Haiku 5.5", "p50": 1197, "p90": 2388, "miss": 0.975, "p20": 0.477, "dl": 0.207, "d": -0.005, "ci": [-0.029, 0.015], "usd": 0.40}];
+// label placement per point: [dx, dy, anchor]
+const LBL = {"gpt-oss-120b (Cerebras, then Groq)": [-10, -56, "start"], "gpt-oss-120b (Groq)": [10, -10, "start"],
+  "gpt-oss-120b (Google)": [10, -10, "start"], "gpt-oss-20b (Groq)": [-4, 22, "middle"], "Llama 3.3 70B (Groq)": [10, 22, "start"],
+  "Qwen3 Next 80B": [-10, -10, "end"], "Mistral Small": [10, 16, "start"], "Gemini 3.5 Flash-Lite": [10, -10, "start"],
+  "GPT-5.4 nano": [10, -10, "start"], "Claude Haiku 5.5": [10, 18, "start"]};
+const CURRENT = "gpt-oss-120b (Cerebras, then Groq)";
+const W = 840, H = 470, M = {l: 58, r: 24, t: 18, b: 50};
+const X0 = 0, X1 = 3000, Y0 = 0.44, Y1 = 0.53;
+const x = v => M.l + (Math.min(v, X1) - X0) / (X1 - X0) * (W - M.l - M.r);
+const y = v => H - M.b - (v - Y0) / (Y1 - Y0) * (H - M.t - M.b);
+const NS = "http://www.w3.org/2000/svg";
+const svg = document.getElementById("chart");
+function el(tag, attrs, text) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; svg.appendChild(e); return e; }
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+// slower-than-cut-off zone
+el("rect", {x: x(650), y: M.t, width: x(X1) - x(650), height: H - M.t - M.b, fill: "var(--zone)"});
+for (let v = 0; v <= X1; v += 500) {
+  el("line", {x1: x(v), x2: x(v), y1: M.t, y2: H - M.b, stroke: "var(--grid)", "stroke-width": 1});
+  el("text", {x: x(v), y: H - M.b + 18, "text-anchor": "middle", "font-size": 12, fill: "var(--muted)"}, v.toLocaleString());
+}
+for (let v = 0.44; v <= 0.5301; v += 0.02) {
+  el("line", {x1: M.l, x2: W - M.r, y1: y(v), y2: y(v), stroke: "var(--grid)", "stroke-width": 1});
+  el("text", {x: M.l - 8, y: y(v) + 4, "text-anchor": "end", "font-size": 12, fill: "var(--muted)"}, v.toFixed(2));
+}
+el("line", {x1: x(650), x2: x(650), y1: M.t, y2: H - M.b, stroke: "var(--zone-line)", "stroke-width": 1.5, "stroke-dasharray": "4 4"});
+el("text", {x: x(650) + 6, y: M.t + 14, "font-size": 12, fill: "var(--muted)"}, "650 ms cut-off: slower answers fall back to keyword search (0.19)");
+el("text", {x: (M.l + W - M.r) / 2, y: H - 10, "text-anchor": "middle", "font-size": 12.5, fill: "var(--muted)"}, "Parse time, ms (dot = median, line = 90th percentile)");
+el("text", {x: 14, y: (M.t + H - M.b) / 2, "text-anchor": "middle", "font-size": 12.5, fill: "var(--muted)", transform: `rotate(-90 14 ${(M.t + H - M.b) / 2})`}, "Precision@20 (higher is better)");
+
+const tip = document.getElementById("tip"), fig = document.getElementById("fig");
+const pct = v => Math.round(v * 100) + "%";
+for (const d of DATA) {
+  const cur = d.name === CURRENT, color = cur ? "var(--accent)" : "var(--dot)";
+  el("line", {x1: x(d.p50), x2: x(d.p90), y1: y(d.p20), y2: y(d.p20), stroke: color, "stroke-width": 2, "stroke-linecap": "round", opacity: 0.6});
+  el("circle", {cx: x(d.p50), cy: y(d.p20), r: cur ? 7 : 5.5, fill: color, stroke: "var(--surface)", "stroke-width": 2});
+  const [dx, dy, anchor] = LBL[d.name];
+  el("text", {x: x(d.p50) + dx, y: y(d.p20) + dy, "text-anchor": anchor, "font-size": 12, "font-weight": cur ? 600 : 400, fill: "var(--fg)"}, cur ? d.name + " (current)" : d.name);
+  const hit = el("circle", {cx: x(d.p50), cy: y(d.p20), r: 16, fill: "transparent", tabindex: 0, "aria-label": d.name});
+  const show = () => {
+    tip.innerHTML = `<strong>${d.name}</strong><br>Median ${d.p50} ms · 90th pct ${d.p90.toLocaleString()} ms<br>Over cut-off: ${pct(d.miss)} of searches<br>Precision@20: ${d.p20.toFixed(3)} (with cut-off ${d.dl.toFixed(3)})`;
+    tip.hidden = false;
+    const r = svg.getBoundingClientRect(), s = r.width / W, fr = fig.getBoundingClientRect();
+    let left = r.left - fr.left + x(d.p50) * s + 14, top = r.top - fr.top + y(d.p20) * s - 10;
+    if (left + tip.offsetWidth > fr.width - 8) left = r.left - fr.left + x(d.p50) * s - tip.offsetWidth - 14;
+    tip.style.left = left + "px"; tip.style.top = top + "px";
+  };
+  hit.addEventListener("mouseenter", show); hit.addEventListener("focus", show);
+  hit.addEventListener("mouseleave", () => tip.hidden = true); hit.addEventListener("blur", () => tip.hidden = true);
+}
+
+const tb = document.querySelector("#tbl tbody");
+for (const d of [...DATA].sort((a, b) => a.p50 - b.p50)) {
+  const tr = document.createElement("tr");
+  if (d.name === CURRENT) tr.className = "current";
+  const delta = d.name === CURRENT ? "—" : (d.d >= 0 ? "+" : "−") + Math.abs(d.d).toFixed(3);
+  tr.innerHTML = `<td>${d.name}</td><td>${d.p50}</td><td>${d.p90.toLocaleString()}</td><td>${pct(d.miss)}</td><td>${d.p20.toFixed(3)}</td><td>${delta}</td><td>${d.dl.toFixed(3)}</td><td>$${d.usd.toFixed(2)}</td>`;
+  tb.appendChild(tr);
+}
+</script>

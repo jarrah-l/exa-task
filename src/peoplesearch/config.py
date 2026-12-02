@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     llm_model: str = "openai/gpt-oss-120b"
     # OpenRouter provider routing: prefer the fastest hosts for this model. Comma separated.
     llm_providers: str = "Cerebras,Groq"
+    # OpenRouter reasoning effort for reasoning models ("low", "minimal", ...); empty = don't send one,
+    # for models that only think when asked to (sending any effort switches thinking on for some).
+    llm_reasoning_effort: str = "low"
     llm_api_key: str | None = None
     # The key is read from this file when llm_api_key is unset, so it never has to live in env/config.
     llm_api_key_file: Path | None = Path("/Users/work_trial/query_router/open_router_key")

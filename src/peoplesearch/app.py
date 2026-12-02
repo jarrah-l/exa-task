@@ -49,7 +49,8 @@ def make_llm_parser(settings: Settings, domain) -> LLMParser | None:
         providers = [p.strip() for p in settings.llm_providers.split(",") if p.strip()]
         if providers:
             extra["provider"] = {"order": providers, "allow_fallbacks": True}
-        extra["reasoning"] = {"effort": "low"}  # reasoning models: keep thinking short, we need speed
+        if settings.llm_reasoning_effort:  # reasoning models: keep thinking short, we need speed
+            extra["reasoning"] = {"effort": settings.llm_reasoning_effort}
     return LLMParser(domain, client, settings.llm_model, extra_body=extra,
                      disk_cache=DiskCache(settings.api_cache_path, "llm_plans"))
 
