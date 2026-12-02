@@ -30,7 +30,7 @@ MANIFEST = "manifest.json"
 # rebuilds. Re-embedding is cheap after a bump because unchanged texts come from the embedding cache.
 # 2: duplicate profiles collapsed / person chunks carry is_current (two branches, both "2"); 3: both.
 # 5: company tags + value vocabularies, field_stats.json, years_experience.
-INGEST_VERSION = 5
+INGEST_VERSION = 6
 
 
 def input_fingerprint(data_dir: Path, embedder_id: str) -> str:

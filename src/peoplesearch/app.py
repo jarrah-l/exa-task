@@ -90,7 +90,8 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
                         weights=RankWeights(soft_match=settings.soft_match_weight))
     local = make_value_embedder(settings)
     tags = TagResolver(domain.catalog, domain.vocabs, domain.text.embed_queries, settings.tag_tau, settings.tag_limit,
-                       local_embed=local.embed if local else None, hint_neighbours=settings.hint_neighbours)
+                       local_embed=local.embed if local else None, hint_neighbours=settings.hint_neighbours,
+                       sibling_share=settings.tag_sibling_share, max_share=settings.tag_max_share)
     return SearchPipeline(domain, parser, executor, Backends.parse(settings.backends), tags,
                           verifier=make_verifier(settings), verify_default=settings.verify_enabled,
                           total_deadline_ms=settings.total_deadline_ms, hints_default=settings.vocab_hints,

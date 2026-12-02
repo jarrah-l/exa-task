@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     # at most tag_limit values per field.
     tag_tau: float = 0.7  # tuned on the train split (0.6 -> 0.7: +0.04-0.05 P@10), held on held-out
     tag_limit: int = 300
+    # Experiments (off when unset): also admit tags that mostly co-occur with the matched ones, and drop
+    # similarity-only matches carried by more than this share of companies. Need INGEST_VERSION >= 6.
+    tag_sibling_share: float | None = None
+    tag_max_share: float | None = None
     # Fusion bonus per satisfied soft constraint, in RRF units (core.ranking.RankWeights.soft_match).
     soft_match_weight: float = 0.5
     # Experiment: TAGS constraints (industry concepts) rank instead of filtering.
