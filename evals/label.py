@@ -237,9 +237,15 @@ class Labeller:
 
         def run(batch):
             cards = "\n\n".join(f"[{n}] {card(records[i])}" for n, i in enumerate(batch, 1))
-            reply = self.llm.json_call(model, SCREEN_PROMPT.format(
-                entity=q["entity_type"], cards=cards, query=q["query"], criteria=bullet(criteria), n=len(batch)),
-                stage=f"screen:{variant}")
+            try:
+                reply = self.llm.json_call(model, SCREEN_PROMPT.format(
+                    entity=q["entity_type"], cards=cards, query=q["query"], criteria=bullet(criteria), n=len(batch)),
+                    stage=f"screen:{variant}")
+            except RuntimeError as e:
+                # A screener that keeps refusing a batch (gpt-5-nano sometimes does) must not block the query:
+                # every record in it counts as maybe, so the judge decides.
+                print(f"    screener gave up on a batch, keeping it for the judge: {e}")
+                reply = {}
             # Some models reply with the bare list instead of {"verdicts": [...]}.
             listed = reply if isinstance(reply, list) else (reply.get("verdicts") or [])
             said = [str(v).strip().lower() for v in listed]
