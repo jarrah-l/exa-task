@@ -53,8 +53,8 @@ class Settings(BaseSettings):
     # On by default: in the ablation (122 industry/role queries) it lifted P@10 from 0.42 to 0.53 (main: 0.47) at a p95 of
     # ~530 ms. Requests can override with ?verify=.
     verify_enabled: bool = True
-    # rerank-2.5 over 3-lite: held-out R@20 0.355 vs 0.320, half the empty results, rerank p95 ~420 ms.
-    verify_model: str = "mongodb/rerank-2.5"
+    # rerank-2.5 measured against a matched base gave no gain (P@min 0.516 vs 0.524) and slower reranks.
+    verify_model: str = "mongodb/rerank-3-lite"
     verify_depth: int = 30  # fused candidates rescored; 30 beat 50 cold (held-out P@10 0.499 vs 0.482)
     verify_weight: float = 0.5  # share of the blended score taken from the verifier
     # Cards also carry up to 400 characters of profile summary / company description: more for the
@@ -66,9 +66,8 @@ class Settings(BaseSettings):
     # 1000 so the verifier fits on most cold queries (target: uncached p90 under 1 s with reranking).
     total_deadline_ms: int = 1000
     # Time the verifier always gets, even when that runs the request past total_deadline_ms. 0 = none.
-    # 400: the verifier was skipped on 9-17 of 85 cold held-out queries; Jarrah chose a guaranteed
-    # reranker over a strict 1 s p90 (2026-12-02).
-    verify_min_ms: int = 400
+    # Off: a 400 ms floor pushed 23-28 of 122 cold queries over 1 s with no held-out gain (2026-12-02).
+    verify_min_ms: int = 0
 
     # --- search -----------------------------------------------------------
     default_k: int = 25
