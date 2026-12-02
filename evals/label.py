@@ -349,7 +349,7 @@ class Labeller:
         if not answerable:
             return {"relevant_ids": [], "answerable": False, "criteria": criteria, "pool_size": 0, "screened_in": 0}
         ids = self.pool(q)
-        if q["source"] == "synthetic" and len(ids) > 4 * PRECHECK_SAMPLE:
+        if len(ids) > 4 * PRECHECK_SAMPLE:
             # Cheap breadth check before screening a whole pool: screen a fixed random sample with one
             # screener and extrapolate. The union of two screeners keeps ~1.3x what one keeps.
             sample = random.Random(q["query_id"]).sample(ids, PRECHECK_SAMPLE)
@@ -368,7 +368,7 @@ class Labeller:
                 return None
             kept = {i for v in all_verdicts for i in ids if v[i] != "no"}
             candidates = [i for i in ids if i in kept]
-            if q["source"] == "synthetic" and len(candidates) > self.max_judge:
+            if len(candidates) > self.max_judge:
                 # So many survive screening that the answer set would almost surely pass MAX_TRUTH and the
                 # query be dropped anyway (~35% of kept records were relevant in the first runs). Skip
                 # the judge; the template's spares take its place.
@@ -427,6 +427,9 @@ def finalise(queries: list[dict], results: dict[str, dict], models: dict) -> lis
             per_template[q["template"]] = per_template.get(q["template"], 0) + 1
             if q.get("target_count") and per_template[q["template"]] > q["target_count"]:
                 continue
+        elif r.get("too_broad"):
+            # Same as synthetic broad queries: precision-only, judged on demand at eval time.
+            q = {**q, "relevant_ids": None, "complete": False, "truth": "llm_precision", "category": "broad"}
         elif not r["answerable"]:
             q["category"] = "no_answer"
         kept.append(q)
