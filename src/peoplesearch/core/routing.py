@@ -23,8 +23,8 @@ class ExecutionPlan:
     graph: list[Constraint] = field(default_factory=list)
     text_query: str | None = None
     text_mode: str | None = "hybrid"  # hybrid | vector | lexical; None when text search is disabled
-    # When the text query carries a role/job with a temporal ("current sales leader"), restrict text
-    # matching to chunks from that time, so a past job can't satisfy a current-role intent.
+    # When the text query carries a time-scoped phrase ("current ..."), restrict text matching to chunks
+    # from that time, so a past record can't satisfy a current intent.
     text_temporal: str | None = None
     # Text whose embedding drives the vector half of text search, when it should differ from
     # text_query (e.g. the raw query, whose embedding was started before the parse finished).

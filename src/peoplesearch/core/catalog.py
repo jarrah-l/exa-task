@@ -18,7 +18,7 @@ class FieldKind(str, Enum):
     Resolution is chosen by kind, never by field name, so a new field needs a catalog entry, not code.
     """
 
-    ENTITY = "entity"  # named things with ids (companies, schools): gazetteer lookup
+    ENTITY = "entity"  # named things with ids: looked up by name
     CLOSED = "closed"  # a small closed set (<= ~50 values): the LLM picks from values derived from the data
     TAGS = "tags"  # a large open vocabulary of short labels: nearest neighbour over value embeddings
     TEXT = "text"  # free text: semantic + lexical search
@@ -37,7 +37,7 @@ class Backend(str, Enum):
 class Expansion:
     """How an EXPAND field is executed: search ``collection``, then rewrite the constraint to
     ``<field> IN <hits>``, where the field depends on the plan's target entity type
-    (e.g. similar companies become an *employer* filter for people, an *identity* filter for companies)."""
+    (the same similar-items search can filter a related record for one target and the item itself for another)."""
 
     collection: str
     rewrite_to: dict[str, str]  # target entity type -> graph field
@@ -51,8 +51,8 @@ class FieldSpec:
     description: str
     ops: tuple[Op, ...]
     targets: tuple[str, ...]  # entity types this field can constrain
-    # Fields sharing a scope must be satisfied by the *same* related record (e.g. title and employer
-    # must hold for the same job). None means the field sits directly on the target entity.
+    # Fields sharing a scope must be satisfied by the *same* related record (two facts about one
+    # relationship must hold for that one relationship). None means the field sits directly on the target entity.
     scope: str | None = None
     temporal: bool = False  # whether Temporal applies
     allowed_values: tuple[str, ...] | None = None  # closed vocabulary, if any

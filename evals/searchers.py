@@ -27,6 +27,7 @@ class Result:
     type: str = "person"
     # True when the service relaxed the query's hard constraints to return something.
     partial: bool = False
+    label: str = ""  # short human-readable description, for reports only
 
 
 class HttpSearcher:
@@ -53,8 +54,16 @@ class HttpSearcher:
             if person_id is None:
                 continue
             results.append(Result(id=str(person_id), score=float(r.get("score") or 0.0), type=r.get("type") or "person",
-                                  partial=bool(r.get("partial"))))
+                                  partial=bool(r.get("partial")), label=_label(r.get("display") or {})))
         return results
+
+
+def _label(display: dict) -> str:
+    """e.g. "Ada Lovelace · Staff Engineer @ Stripe" or "Stripe · financial services"."""
+    role = display.get("title") or display.get("headline") or display.get("industry") or ""
+    if display.get("company") and display.get("title"):
+        role = f"{display['title']} @ {display['company']}"
+    return " · ".join(str(x) for x in (display.get("name"), role) if x)[:120]
 
 
 class Bm25Searcher:
@@ -65,11 +74,9 @@ class Bm25Searcher:
     def __init__(self, people_path: str, companies_path: str, k1: float = 1.2, b: float = 0.75):
         self.indexes = {"person": _Bm25Index(k1, b), "company": _Bm25Index(k1, b)}
         for p in load_people(people_path).values():
-            self.indexes["person"].add(p.id, " ".join([p.name, p.headline, p.summary, *p.current_titles,
-                                                        *p.current_companies, *p.past_companies, *p.schools,
-                                                        *p.current_industries]))
+            self.indexes["person"].add(p.id, p.card)
         for c in load_companies(companies_path).values():
-            self.indexes["company"].add(c.id, " ".join([c.name, c.industry, c.type, c.description, *c.keywords]))
+            self.indexes["company"].add(c.id, c.card)
         for index in self.indexes.values():
             index.finish()
 

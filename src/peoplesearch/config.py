@@ -62,14 +62,18 @@ class Settings(BaseSettings):
     # at most tag_limit values per field.
     tag_tau: float = 0.7  # tuned on the train split (0.6 -> 0.7: +0.04-0.05 P@10), held on held-out
     tag_limit: int = 300
-    # Experiments (off when unset): also admit tags that mostly co-occur with the matched ones, and drop
-    # similarity-only matches carried by more than this share of companies. Need INGEST_VERSION >= 6.
-    tag_sibling_share: float | None = None
+    # Also admit tags most of whose companies the matched tags already cover (siblings learned from
+    # co-occurrence; needs INGEST_VERSION >= 6). Held-out P@10 0.508 -> 0.538, R@20 0.300 -> 0.327.
+    tag_sibling_share: float | None = 0.5
+    # Experiment, off: drop similarity-only matches carried by more than this share of companies
+    # (helped on train, not on held-out).
     tag_max_share: float | None = None
     # Fusion bonus per satisfied soft constraint, in RRF units (core.ranking.RankWeights.soft_match).
     soft_match_weight: float = 0.5
     # Latency: embed the raw query (started while the LLM parses) for vector search, not the plan's text.
-    vector_from_query: bool = False
+    # On by default: cold, it cut total p50/p90 from 888/998 to 783/971 ms and let the verifier run on
+    # 112 of 122 queries instead of 74, raising held-out P@10 from 0.495 to 0.514.
+    vector_from_query: bool = True
     # Latency: run text search on the raw query while the LLM parses, and reuse it when the plan allows.
     speculative_text: bool = False
     # Show the LLM parser the vocabulary values that contain words of the query, so it can answer with

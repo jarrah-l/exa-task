@@ -11,7 +11,7 @@ from peoplesearch.core.plan import Constraint, Op, QueryPlan, Temporal
 from peoplesearch.domain.people.catalog import CATALOG, COMPANY, ENTITIES, PERSON
 from peoplesearch.domain.people.gazetteer import Gazetteer
 from peoplesearch.domain.people.graph import compile_company_query, compile_person_query
-from peoplesearch.domain.people.prompts import EXAMPLES, GUIDANCE
+from peoplesearch.domain.people import PROMPT
 from peoplesearch.domain.people.resolver import PeopleResolver
 
 GAZ = Gazetteer(companies={"apple": [("9", 50)]}, schools={"mit": [("mit", 5)]}, places=set(), display={"9": "Apple"})
@@ -19,7 +19,8 @@ GAZ = Gazetteer(companies={"apple": [("9", 50)]}, schools={"mit": [("mit", 5)]},
 
 def _domain(graph=None) -> Domain:
     return Domain("t", CATALOG, ENTITIES, PERSON, graph=graph, text=None, fallback_parser=None,
-                  resolver=PeopleResolver(GAZ), llm_guidance=GUIDANCE, llm_examples=EXAMPLES)
+                  resolver=PeopleResolver(GAZ), llm_guidance=PROMPT.guidance, llm_examples=PROMPT.examples,
+                  llm_kind_notes=PROMPT.kind_notes)
 
 
 # "C-level executives at companies founded by ex-Apple employees"
