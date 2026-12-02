@@ -102,7 +102,8 @@ src/peoplesearch/
   core/            generic pipeline: plan, catalog, routing, executor, ranking, parsing (no corpus knowledge)
   infra/           LanceDB hybrid store, Neo4j client, embedders
   domain/people/   everything specific to this corpus: catalog, vocab, normalisation,
-                   graph schema + Cypher compiler, gazetteer, fallback parser, LLM prompt examples, ingest
+                   graph schema + Cypher compiler, gazetteer, fallback parser, ingest,
+                   prompt.toml (parser guidance, per-kind notes, worked examples: data, not code)
   api/             FastAPI app
   app.py           composition root (the only place concrete implementations are chosen)
 ```

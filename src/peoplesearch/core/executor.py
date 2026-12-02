@@ -18,7 +18,7 @@ from .results import Evidence, Result
 from .routing import ExecutionPlan
 from .text import make_snippet
 
-# How many text hits (chunks) to pull before grouping by entity. Chunks are per-record (e.g. per job),
+# How many text hits (chunks) to pull before grouping by entity. Chunks are per related record,
 # so we over-fetch relative to k to still have k distinct entities after grouping.
 TEXT_OVERFETCH = 8
 # Longest ranked lists kept in a debug trace; deeper ranks rarely matter and bloat the payload.
@@ -172,7 +172,7 @@ class Executor:
     # ------------------------------------------------------------------ stages
 
     def _expand(self, c: Constraint, ex: ExecutionPlan, notes: list[str]) -> Constraint:
-        """Turn e.g. ``similar_company ~ Duolingo`` into ``employer IN [hits]`` via text search."""
+        """Turn a ``similar`` constraint into an ``IN [hits]`` constraint on another field via text search."""
         spec = self.catalog.get(c.field)
         assert spec and spec.expansion
         seed = c.value if isinstance(c.value, str) else " ".join(str(v) for v in (c.value or {}).values() if v)

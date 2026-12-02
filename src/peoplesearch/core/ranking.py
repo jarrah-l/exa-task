@@ -72,9 +72,8 @@ def fuse(
             fused.append(Fused(eid, sum(b.values()), b, g, chunks))
     elif graph_hits is not None:
         if text_hits is not None and any(g.count is not None for g in graph_hits):
-            # A counted query ranks by count, which would drown out the text signal entirely ("engineers
-            # who worked at the most big tech companies" would rank a technical writer with 4 employers
-            # above an engineer with 3). So here the text query decides who qualifies, among the
+            # A counted query ranks by count, which would drown out the text signal entirely (a weak
+            # text match with a count of 4 would outrank a strong one with 3). So here the text query decides who qualifies, among the
             # graph candidates, and the count orders them.
             graph_hits = [g for g in graph_hits if g.id in text_rank]
         w_graph = weights.graph_with_text if text_hits is not None else weights.graph_alone
@@ -92,7 +91,7 @@ def fuse(
 
     for f in fused:
         if f.graph is not None and f.graph.count is not None:
-            # The user asked to rank by a count ("hire the most from Meta"), so the count leads and
+            # The user asked to rank by a count ("the most ... from X"), so the count leads and
             # the RRF terms, which always sum to well under 1, only break ties between equal counts.
             f.breakdown["count"] = float(f.graph.count)
             f.score += f.graph.count

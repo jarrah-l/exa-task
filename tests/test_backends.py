@@ -9,7 +9,7 @@ from peoplesearch.domain.people.catalog import CATALOG
 
 
 def _plan() -> QueryPlan:
-    return QueryPlan(query="q", constraints=[
+    return QueryPlan(query="q", target="person", constraints=[
         Constraint(field="employer", op=Op.IN, value=["Spotify"]),
         Constraint(field="employer_size", op=Op.RANGE, value=[50, 500]),
         Constraint(field="topic", op=Op.MATCH, value=["search"]),

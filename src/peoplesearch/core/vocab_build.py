@@ -6,7 +6,7 @@ neighbour over their embeddings. Two files per vocabulary, rows in the same orde
     <dir>/<name>.values.json   [{"value": str, "count": int}, ...]
     <dir>/<name>.npy           float32 (n, dim), each row L2-normalised, so a dot product is a cosine
 
-Optionally ``<name>.carriers.json`` lists, for every record carrying values (e.g. every company), the
+Optionally ``<name>.carriers.json`` lists, for every record carrying values , the
 row numbers of its values. Value co-occurrence comes from it (``VocabIndex.siblings``).
 
 Optionally ``<name>.local.npy``, holds the same values embedded by a small in-process model

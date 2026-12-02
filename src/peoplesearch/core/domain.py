@@ -24,8 +24,8 @@ class EntitySpec:
     collection: str  # text collection whose hits identify entities of this type
     text_where: str | None = None  # extra filter on that collection (e.g. exclude stub records)
     # Filter on that collection selecting chunks that describe the entity at a point in time, keyed by
-    # Temporal value ("current", "past", "former"). Lets a role searched as text match the person's
-    # *current* job rather than any job they ever held.
+    # Temporal value ("current", "past", "former"). Lets a phrase searched as text match the entity's
+    # *current* related record rather than any it ever had.
     temporal_where: dict[str, str] = field(default_factory=dict)
 
 
@@ -42,9 +42,10 @@ class Domain:
     # Prompt material for the LLM parser: free-form guidance plus (query, plan-json) examples.
     llm_guidance: str = ""
     llm_examples: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    llm_kind_notes: dict[str, str] = field(default_factory=dict)  # appended per field kind (FieldKind value)
     # Optional extra filter on the target's text collection, given the text temporal and the graph
-    # constraints, e.g. so "sales leaders at X" ranks people by their job *at X*, not a sales job
-    # elsewhere. Returns None when nothing applies.
+    # constraints, so a phrase is matched against the related record the constraints point at, not
+    # any other one. Returns None when nothing applies.
     scoped_text_filter: Callable[[str, str | None, Sequence[Constraint]], str | None] | None = None
     # Share of each entity type with a value for a field, keyed (entity, field) and measured on the
     # data. Lets the core explain results that strict filters on sparse fields leave out.

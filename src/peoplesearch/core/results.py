@@ -18,7 +18,7 @@ class Evidence(BaseModel):
 
 class Result(BaseModel):
     id: str
-    type: str  # entity type of this result, e.g. "person" or "company"
+    type: str  # entity type of this result (a name from the domain)
     score: float
     display: dict[str, Any] = Field(default_factory=dict)
     evidence: list[Evidence] = Field(default_factory=list)

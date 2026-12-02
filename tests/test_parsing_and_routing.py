@@ -76,7 +76,7 @@ def test_validate_plan_drops_invalid_llm_output():
 
 
 def test_role_routes_to_text_scoped_to_its_temporal():
-    plan = QueryPlan(query="q", constraints=[
+    plan = QueryPlan(query="q", target="person", constraints=[
         Constraint(field="employer", op=Op.IN, value=["Salesforce"], temporal=Temporal.CURRENT),
         Constraint(field="title", op=Op.MATCH, value=["sales leader"], temporal=Temporal.CURRENT),
     ])
@@ -86,7 +86,7 @@ def test_role_routes_to_text_scoped_to_its_temporal():
 
 
 def test_routing_labels():
-    plan = QueryPlan(query="q", constraints=[
+    plan = QueryPlan(query="q", target="person", constraints=[
         Constraint(field="employer", op=Op.IN, value=["Spotify"]),
         Constraint(field="topic", op=Op.MATCH, value=["search"]),
         Constraint(field="similar_company", op=Op.SIMILAR, value={"name": "X"}),
@@ -153,10 +153,10 @@ def test_closed_values_come_from_field_stats_when_present():
 
 
 def _prompt_domain(**kw) -> Domain:
-    from peoplesearch.domain.people.prompts import EXAMPLES, GUIDANCE
+    from peoplesearch.domain.people import PROMPT
 
     return Domain("t", CATALOG, ENTITIES, "person", graph=None, text=None, fallback_parser=None, resolver=None,
-                  llm_guidance=GUIDANCE, llm_examples=EXAMPLES, **kw)
+                  llm_guidance=PROMPT.guidance, llm_examples=PROMPT.examples, llm_kind_notes=PROMPT.kind_notes, **kw)
 
 
 def test_prompt_lists_fields_per_target_with_per_kind_instructions():
@@ -315,3 +315,12 @@ def test_speculative_pool_is_used_within_graph_candidates_only_when_it_covers_en
     assert Executor._from_pool(pool, None, 2) is pool
     assert [h.entity_id for h in Executor._from_pool(pool, ["a", "c", "z"], 2)] == ["a", "c"]
     assert Executor._from_pool(pool, ["a", "z"], 2) is None  # too few left: search the candidates instead
+
+
+def test_core_prompt_text_names_no_domain_words():
+    """core/ is domain-agnostic: words of the people/company corpus may appear only in domain config."""
+    from peoplesearch.core import parsing
+
+    core_text = " ".join([*parsing.KIND_INSTRUCTIONS.values(), parsing.RULES]).lower()
+    for word in ("compan", "person", "people", "employer", "school", "title", "seniority", "founder", "job", "role"):
+        assert word not in core_text, word

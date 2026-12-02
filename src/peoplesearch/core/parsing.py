@@ -25,18 +25,17 @@ log = logging.getLogger(__name__)
 
 
 # What the model is told per field kind. Resolution against the data is chosen by kind, so the
-# prompt explains kinds once instead of explaining fields one by one.
+# prompt explains kinds once instead of explaining fields one by one. Domains can append a note per
+# kind (``Domain.llm_kind_notes``), e.g. with examples from their own data.
 KIND_INSTRUCTIONS: dict[FieldKind, str] = {
-    FieldKind.ENTITY: "Names as the user writes them (a company, a school); they are looked up in the data. "
-                      "Also list its well-known former or alternate names (\"Meta\" -> [\"Meta\", \"Facebook\"]).",
+    FieldKind.ENTITY: "Names as the user writes them; they are looked up in the data. Also list well-known "
+                      "former or alternate names of the same thing.",
     FieldKind.CLOSED: "Pick only from the listed values (count = records having it), and only when the query "
                       "clearly states one. Otherwise leave the field out.",
-    FieldKind.TAGS: "Give one or more short descriptive phrases for the category, spelling out abbreviations and "
-                    "omitting generic head nouns like 'companies' or 'startups' (the user's 'ai' becomes "
-                    "'artificial intelligence'). One phrase per concept: 'toys and games' is "
-                    "['toys', 'games'].",
-    FieldKind.NUMBER: "Ranges [min, max], null for an open end. Vague words ('experienced', 'large', "
-                      "'early-stage') become soft ranges (required=false) based on the data's spread where shown.",
+    FieldKind.TAGS: "Give one or more short descriptive phrases for the category, spelling out abbreviations "
+                    "and leaving out nouns that only name the entity type; one phrase per concept.",
+    FieldKind.NUMBER: "Ranges [min, max], null for an open end. Vague words become soft ranges (required=false) "
+                      "based on the data's spread where shown.",
     FieldKind.PLACE: "Places as the user wrote them.",
     FieldKind.TEXT: "The user's own phrase, not a list of synonyms.",
     FieldKind.EXEMPLAR: "An example the user names: its name and a one-line description of what it is.",
@@ -44,12 +43,11 @@ KIND_INSTRUCTIONS: dict[FieldKind, str] = {
 
 RULES = """\
 Rules:
+- target is the entity type the user wants listed.
 - required=true only for what the user explicitly states and the data can check. Vague qualifiers are soft (required=false).
-- target is what the user wants listed: a role or person noun ("investors", "founders") means people, even when a company type follows; companies only when companies themselves are asked for.
-- Never invent constraints, and never emit a closed value the query does not clearly state ("devs" or "experienced" are not a seniority or function). A word naming a level of roles ("executives", "leaders") is the set of closed values it covers, not a title; a title names the kind of job only.
-- A closed value is required only when the query names that level or department itself ("senior", "director-level or above", "in sales"); values you infer from other words ("leadership", "technical founders", "investors") are required=false.
+- Never invent constraints, and never emit a closed value the query does not clearly state. A word naming a group of closed values is the set of values it covers. A closed value inferred rather than named is required=false.
 - Prefer a field over text_query when one fits; text_query holds only what no field captures, phrased for semantic search (null if nothing is left).
-- temporal: current | past | former (used to, and no longer does) | any. "at X" is current; "former X", "used to", "left X" is former. A role is current unless the query says otherwise; "at X" puts role and employer in the same current job. "used to work at X" / "ex-X" make only the employer former; a role is former only when the query says so ("former CTOs").
+- temporal: current | past | former (held before, and no longer) | any. A time-scoped fact is current unless the query places it elsewhere, and a time word applies only to the facts it modifies.
 - aggregate: "count" on a countable field ranks results by how many of their related records satisfy it, most first (still requiring at least one). Use it only when the user asks for the most / how many / a ranking by number; otherwise omit it.
 - limit: the number of results the user asks for ("top 5"); otherwise null."""
 
@@ -91,9 +89,12 @@ def render_prompt(domain: Domain) -> str:
         "Entity types (target):",
     ]
     lines += [f"- {e.name}: {e.description}" for e in domain.entities.values()]
-    lines += ["", "Field kinds:"] + [f"- {k.value}: {KIND_INSTRUCTIONS[k]}" for k in FieldKind]
-    # Fields are listed under the target they constrain: with person and company fields interleaved the
-    # model borrowed company fields (e.g. a company's industry) for person queries.
+    notes = getattr(domain, "llm_kind_notes", None) or {}
+    lines += ["", "Field kinds:"]
+    lines += [f"- {k.value}: {KIND_INSTRUCTIONS[k]}" + (f" {notes[k.value]}" if k.value in notes else "")
+              for k in FieldKind]
+    # Fields are listed under the target they constrain: with all targets' fields interleaved, the
+    # model borrowed one target's fields for queries about another.
     for name in domain.entities:
         specs = domain.catalog.for_target(name)
         if specs:
@@ -163,8 +164,8 @@ def _aggregate(value: Any, spec: FieldSpec, negate: bool, plan: QueryPlan) -> Ag
 
 def _for_target(spec: FieldSpec | None, target: str, catalog: FieldCatalog, plan: QueryPlan) -> FieldSpec | None:
     """The field to use on ``target``. A field of another target is swapped for the one field of this target
-    that resolves against the same value vocabulary (a company's industry, asked of a person, is their
-    employer's industry); otherwise there is no such field."""
+    that resolves against the same value vocabulary (the related record's version of the same attribute);
+    otherwise there is no such field."""
     if spec is None or target in spec.targets:
         return spec
     twins = [f for f in catalog.for_target(target) if spec.vocab and f.vocab == spec.vocab and f.kind is spec.kind]
@@ -200,9 +201,8 @@ def validate_plan(raw: dict[str, Any], query: str, domain: Domain, target: str |
                     plan.notes.append(f"ignored unknown {spec.name} values {unknown}")
             if value in ([], None, {}):
                 continue
-            # Closed values are the data's own classification of records (a level, a department) and the
-            # mapping from the user's words to them is lossy (technical founders are filed under General
-            # Management), so unless the parser marks one required it only ranks.
+            # Closed values are the data's own classification of records, and the mapping from the user's
+            # words to them is lossy, so unless the parser marks one required it only ranks.
             negate = bool(c.get("negate", False))
             required = bool(c.get("required", spec.kind is not FieldKind.CLOSED))
             aggregate = _aggregate(c.get("aggregate"), spec, negate, plan)

@@ -35,6 +35,9 @@ def test_groups_expand_values_case_insensitively_and_respect_fields(tmp_path):
 
 
 def test_prompt_asks_for_alternate_names():
-    from peoplesearch.core.parsing import KIND_INSTRUCTIONS
     from peoplesearch.core.catalog import FieldKind
-    assert "Facebook" in KIND_INSTRUCTIONS[FieldKind.ENTITY]
+    from peoplesearch.core.parsing import KIND_INSTRUCTIONS
+    from peoplesearch.domain.people import PROMPT
+
+    assert "alternate names" in KIND_INSTRUCTIONS[FieldKind.ENTITY]
+    assert "Facebook" in PROMPT.kind_notes["entity"]  # the domain's own example, kept out of core
