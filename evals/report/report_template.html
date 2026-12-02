@@ -87,13 +87,13 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 </style>
 
 <div class="wrap">
-<p class="eyebrow">NL people search · Neo4j + LanceDB · eval report · 2 Dec 2026</p>
+<p class="eyebrow">NL people search · Neo4j + LanceDB · Evaluation · 2 Dec 2026</p>
 <h1>People Search Scorecard</h1>
 <p class="lede">How well the natural-language people search finds the right people and companies, compared with a plain keyword baseline, and how fast it answers. Every quality number comes from held-out queries (see the glossary).</p>
 
 <div class="tiles">
   <div class="tile"><div class="eyebrow">Single-hop queries · 129</div><div class="big">{{SYN_P10}} <small>P@10</small> · {{SYN_R10}} <small>R@10</small></div><div class="sub">BM25 keyword baseline: {{SYN_BM_P10}} / {{SYN_BM_R10}}. Capped recall@10: {{SYN_CR10}} (BM25 {{SYN_BM_CR10}}).</div></div>
-  <div class="tile"><div class="eyebrow">Multi-hop queries · 84</div><div class="big">0.70 <small>capped R@10</small></div><div class="sub">Was 0.28 before nested graph plans (PRs 31–33). BM25 about 0.02. Graph step p90 about 25 ms.</div></div>
+  <div class="tile"><div class="eyebrow">Multi-hop queries · 84</div><div class="big">0.70 <small>capped R@10</small></div><div class="sub">Was 0.28 before the pipeline learned nested graph plans. BM25 about 0.02. Graph step p90 about 25 ms.</div></div>
   <div class="tile"><div class="eyebrow">Uncached latency · MacBook</div><div class="big">{{LAT_P50}} <small>p50</small> · {{LAT_P90}} <small>p90 ms</small></div><div class="sub">Reranker on, no cache. {{LAT_OVER}} of 85 queries over the 1 s target.</div></div>
 </div>
 
@@ -114,7 +114,7 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
   <dt>Capped recall@k</dt><dd>Correct results in the top k divided by min(k, n): "as good as possible at this k". The multi-hop headline uses it.</dd>
   <dt>BM25 baseline</dt><dd>Plain keyword search over each profile's text, with no parsing, graph or embeddings. It is the floor to beat. It is told whether the query wants people or companies; our pipeline has to work that out itself.</dd>
   <dt>Multi-hop</dt><dd>Queries that chain 2–3 relationships, such as "people who work at startups founded by ex-Chime people" (person → founder → company → staff).</dd>
-  <dt>Reranker</dt><dd>A small hosted model (mongodb/rerank-3-lite) that rescores the top 30 candidates against the query text. The final score blends it with retrieval.</dd>
+  <dt>Reranker</dt><dd>A small hosted ranking model (rerank-3-lite) that rescores the top 30 candidates against the query text. The final score blends it with retrieval.</dd>
   <dt>Uncached p90</dt><dd>The latency that 90% of queries beat, with every cache empty, so each query pays for the LLM parse, embedding and rerank calls. Measured on the MacBook, one query at a time.</dd>
 </dl>
 
@@ -125,10 +125,10 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 <div class="tbl"><table>
 <thead><tr><th>Arm (cold, 85 held-out)</th><th class=num>P@min(10,n)</th><th class=num>P@10</th><th class=num>R@10</th><th class=num>R@20</th><th class=num>empty</th><th class=num>p50 ms</th><th class=num>p90</th><th class=num>p95</th><th class=num>&gt;1 s</th><th class=num>rerank p50/p95</th></tr></thead>
 <tbody>{{LAT_ROWS}}</tbody></table></div>
-<p class="muted">There is no clean cold run with the reranker off. On an earlier commit it cost about 0.05 P@min (0.458 vs 0.509), and the reranker's own p50 is about 285 ms. The cloud runs below confirm the quality side on the larger sets.</p>
+<p class="muted">There is no clean cold run with the reranker off. In an earlier version it cost about 0.05 P@min (0.458 vs 0.509), and the reranker's own p50 is about 285 ms. The cloud runs below confirm the quality side on the larger sets.</p>
 
-<h2>Single-hop set (synthetic v2)</h2>
-<p>238 generated queries with LLM-judged answer sets (gpt-5-mini judge over screened full pools); 168 held-out. Of those, 129 have complete labels and get P and R, 18 "broad" queries have hundreds of answers and get precision only, and 21 can't be answered from an all-SF corpus and should come back empty.</p>
+<h2>Single-hop queries</h2>
+<p>238 generated queries with LLM-judged answer sets (an LLM judge checked candidates from the whole corpus); 168 held-out. Of those, 129 have complete labels and get P and R, 18 "broad" queries have hundreds of answers and get precision only, and 21 can't be answered from an all-SF corpus and should come back empty.</p>
 {{SYN_CONFIGS}}
 <p class="muted">Blue marks the best config in each column. "Reranker off" and "rerank-2.5" are the same server with the reranker switched off or swapped.</p>
 <h3>Main, by slice</h3>
@@ -143,20 +143,19 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 {{MH_CONFIGS}}
 <h3>Main, by template</h3>
 {{MH_SLICES}}
-<p><b>These tables are from before PR 33 merged.</b> PR 33 changed how the linking job and its company are chosen, which raised held-out capped recall@10 from 0.68 to 0.70. There wasn't time to rerun the full table before the presentation.</p>
+<p><b>These tables were measured just before the final multi-hop fix.</b> That fix changed how the linking job and its company are chosen, which raised held-out capped recall@10 from 0.68 to 0.70. There wasn't time to rerun the full table before the presentation.</p>
 
 <h2>Where it loses</h2>
 <p>Picked from the held-out queries where main has the lowest P@min(10,n), one or two per failure mode. The ticks show main's top 5.</p>
 <div class="losses">{{LOSSES}}</div>
 <h2>How these numbers were made</h2>
 <ul class="notes">
-  <li>Quality: main at <code>753e046</code>, run in a cloud container with parse and total deadlines raised (8 s / 20 s) so every query gets its full plan and rerank. The same results are reached on the Mac whenever deadlines are met. Reranker variants use per-request params (<code>verify=false</code>, <code>rerank=mongodb/rerank-2.5</code>) on the same server.</li>
-  <li>Latency: only the Mac's cold runs count. Cloud latencies are logged in the run files but aren't comparable.</li>
-  <li>The type is never sent, so the pipeline has to infer people vs companies. BM25 is told the type, which flatters it slightly.</li>
-  <li>Not included yet: the 404 sample-set queries, which still need LLM labels, and an uncached Mac latency pass over the synthetic and multi-hop sets.</li>
-  <li>Spend for this report: about $0.30 of parse and rerank calls, plus the quality thread's $0.49 judge run that it reuses.</li>
+  <li>Quality runs used generous time limits, so every query got its full parse and rerank. Latency comes only from the uncached MacBook runs.</li>
+  <li>The pipeline is never told whether a query wants people or companies; it works that out itself. BM25 is told, which flatters it slightly.</li>
+  <li>Correct answers for single-hop queries were judged by an LLM over the whole corpus. Multi-hop answers were computed directly from structured data.</li>
+  <li>Not included yet: about 400 real-world sample queries that still need labelling.</li>
 </ul>
-<p class="muted">Code and raw runs: <code>evals/report/</code> in the repo (collect.py → score.py → build_report.py).</p>
+
 </div>
 
 <script>

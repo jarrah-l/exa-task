@@ -1,11 +1,56 @@
 [
- {"set": "multihop", "id": "mh-people_alongside_ex-00", "cause": "Entity resolution", "why": "\"Segment\" resolved to two company ids: Twilio Segment and Twilio. Everyone who used to work at Twilio joins the anchor set, so the companies it reaches (AWS, Column, ...) are the wrong ones. Truth uses Segment alone."},
- {"set": "multihop", "id": "mh-companies_alumni_founded-01", "cause": "Entity resolution", "why": "\"Instagram\" resolved to Instagram plus an unrelated company (Fashion Community Week). The nested founder plan is right, but it finds no founder whose past jobs match, so the answer is empty."},
- {"set": "multihop", "id": "mh-companies_alumni_founded-00", "cause": "Parser plan", "why": "The parser read \"started by ex-Morgan Stanley people\" as \"has any ex-Morgan Stanley staff\" (staff_past_employer) and dropped the founder role. Big employers like Wells Fargo and Airbnb rank first. Paraphrases of the same template get the nested founder plan, so the LLM parser is not stable across wordings."},
- {"set": "multihop", "id": "mh-execs_at_alumni_founded-00", "cause": "Data / plan", "why": "Three-hop plan (C-level at companies founded by ex-NerdWallet people) returns nothing. Founder-CEOs are tagged Founder rather than C-Level in the data, and the linking-job check is strict. PR 33 changes how the linking job is chosen."},
- {"set": "synthetic", "id": "syn-0048", "cause": "Entity resolution", "why": "The school's current name, \"University of California, College of the Law, San Francisco\", is not a known school, and the \"formerly UC Hastings\" alias isn't linked. The pipeline falls back to name matching, finds nothing and correctly refuses to relax, so the result is empty."},
- {"set": "synthetic", "id": "syn-0295", "cause": "Size filter / labels", "why": "The plan is reasonable (SaaS industry, headcount at most 50), but \"tiny\" was labelled as 1-10 employees. None of the 20 companies returned is in the 52-company answer set, so the parser's size range and the labeller's reading of \"tiny\" disagree. Company-size words are the weakest slice (company_vague_size P@10 0.21)."},
- {"set": "synthetic", "id": "syn-0090", "cause": "Ambiguous query", "why": "\"companies with ex-UCLA people on staff\": the parser read \"ex-UCLA\" as alumni (staff_school). The label says \"used to work at UCLA\". Both readings are defensible; this is a label/phrasing issue more than a pipeline bug."},
- {"set": "synthetic", "id": "syn-0151", "cause": "Ranking (role not used)", "why": "Graph-only route: the school filter is exact, but \"marketing leaders\" doesn't constrain or rank the 20 USF alumni strongly enough. The one Director of Brand Strategy who qualifies sits at #3 behind a Salesforce admin. Same mechanism as the known recall loss: title phrases are not filters, and the reranker only reorders what the graph returned."},
- {"set": "synthetic", "id": "syn-0187", "cause": "Ranking (role semantics)", "why": "Climate-tech employers are found correctly, but the reranker scores a COO and a marketing coordinator above actual heads of marketing. \"Leads marketing\" needs seniority + function together, which the reranker card doesn't separate well."}
+ {
+  "set": "multihop",
+  "id": "mh-people_alongside_ex-00",
+  "cause": "Entity resolution",
+  "why": "\"Segment\" resolved to two company ids: Twilio Segment and Twilio. Everyone who used to work at Twilio joins the anchor set, so the companies it reaches (AWS, Column,...) are the wrong ones. Truth uses Segment alone."
+ },
+ {
+  "set": "multihop",
+  "id": "mh-companies_alumni_founded-01",
+  "cause": "Entity resolution",
+  "why": "\"Instagram\" resolved to Instagram plus an unrelated company (Fashion Community Week). The nested founder plan is right, but it finds no founder whose past jobs match, so the answer is empty."
+ },
+ {
+  "set": "multihop",
+  "id": "mh-companies_alumni_founded-00",
+  "cause": "Parser plan",
+  "why": "The parser read \"started by ex-Morgan Stanley people\" as \"has any ex-Morgan Stanley staff\" and dropped the founder role. Big employers like Wells Fargo and Airbnb rank first. Paraphrases of the same template get the nested founder plan, so the LLM parser is not stable across wordings."
+ },
+ {
+  "set": "multihop",
+  "id": "mh-execs_at_alumni_founded-00",
+  "cause": "Data / plan",
+  "why": "Three-hop plan (C-level at companies founded by ex-NerdWallet people) returns nothing. Founder-CEOs are tagged Founder rather than C-Level in the data, and the linking-job check is strict. A later fix to how the linking job is chosen targets this."
+ },
+ {
+  "set": "synthetic",
+  "id": "syn-0048",
+  "cause": "Entity resolution",
+  "why": "The school's current name, \"University of California, College of the Law, San Francisco\", is not a known school, and the \"formerly UC Hastings\" alias isn't linked. The pipeline falls back to name matching, finds nothing and correctly refuses to relax, so the result is empty."
+ },
+ {
+  "set": "synthetic",
+  "id": "syn-0295",
+  "cause": "Size filter / labels",
+  "why": "The plan is reasonable (SaaS industry, headcount at most 50), but \"tiny\" was labelled as 1-10 employees. None of the 20 companies returned is in the 52-company answer set, so the parser's size range and the labeller's reading of \"tiny\" disagree. Vague company-size words are the weakest slice (P@10 0.21)."
+ },
+ {
+  "set": "synthetic",
+  "id": "syn-0090",
+  "cause": "Ambiguous query",
+  "why": "\"companies with ex-UCLA people on staff\": the parser read \"ex-UCLA\" as alumni. The label says \"used to work at UCLA\". Both readings are defensible; this is a label/phrasing issue more than a pipeline bug."
+ },
+ {
+  "set": "synthetic",
+  "id": "syn-0151",
+  "cause": "Ranking (role not used)",
+  "why": "Graph-only search: the school filter is exact, but \"marketing leaders\" doesn't constrain or rank the 20 USF alumni strongly enough. The one Director of Brand Strategy who qualifies sits at #3 behind a Salesforce admin. Same mechanism as the known recall loss: title phrases are not filters, and the reranker only reorders what the graph returned."
+ },
+ {
+  "set": "synthetic",
+  "id": "syn-0187",
+  "cause": "Ranking (role semantics)",
+  "why": "Climate-tech employers are found correctly, but the reranker scores a COO and a marketing coordinator above actual heads of marketing. \"Leads marketing\" needs seniority + function together, which the reranker card doesn't separate well."
+ }
 ]

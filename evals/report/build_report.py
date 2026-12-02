@@ -82,7 +82,7 @@ def latency_chart(arms: list[dict]) -> str:
         g.append(f'<line x1="{sx(1000):.1f}" x2="{sx(1000):.1f}" y1="{T}" y2="{H - B}" class="budget"/>'
                  f'<text x="{sx(1000) + 4:.1f}" y="{T + 10}" class="tick">1 s target</text>')
         g.append(f'<text x="{(L + W - R) / 2:.0f}" y="{H - 6}" class="axis" text-anchor="middle">uncached p90 (ms)</text>')
-        short = {"main": "main", "pr28": "PR 28", "rr25-d20": "2.5 d20", "rr25-d30": "2.5 d30"}
+        short = {"main": "main", "pr28": "fixes", "rr25-d20": "2.5 d20", "rr25-d30": "2.5 d30"}
         offs = {"main": (-8, -10, "end"), "pr28": (8, 14, "start"), "rr25-d20": (0, -12, "middle"), "rr25-d30": (-6, 16, "end")}
         for a in arms:
             v = a[metric]
@@ -121,9 +121,9 @@ def loss_cards(losses: list[dict]) -> str:
         hits10 = sum(1 for it in r["results"][:10] if aliases.get(it["id"], it["id"]) in rel)
         cards.append(
             f'<article class="loss"><header><span class="chip">{esc(loss["cause"])}</span>'
-            f'<span class="setname">{"Multi-hop" if loss["set"] == "multihop" else "Synthetic v2"} · {esc(q.get("template") or "")}</span></header>'
+            f'<span class="setname">{"Multi-hop" if loss["set"] == "multihop" else "Single-hop"} · {esc((q.get("template") or "").replace("_", " "))}</span></header>'
             f'<h3>“{esc(q["query"])}”</h3>'
-            f'<p class="meta">{n} true answer{"s" if n != 1 else ""} · {hits10} in the top 10 · route <code>{esc(str(r.get("route")))}</code></p>'
+            f'<p class="meta">{n} true answer{"s" if n != 1 else ""} · {hits10} in the top 10</p>'
             f'<ol class="top">{"".join(items)}</ol><p class="why">{esc(loss["why"])}</p></article>')
     return "".join(cards)
 
