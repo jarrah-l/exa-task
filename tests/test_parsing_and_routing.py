@@ -83,6 +83,10 @@ def test_role_routes_to_text_scoped_to_its_temporal():
     ex = route(plan, CATALOG)
     assert ex.route == "graph→text" and ex.text_query == "sales leader" and ex.text_temporal == "current"
     assert [c.field for c in ex.graph] == ["employer"]
+    assert not ex.text_is_free  # only a parser-normalised concept: concept_text_mode may apply
+
+    plan.text_query = "kubernetes"
+    assert route(plan, CATALOG).text_is_free  # words the user typed keep keyword matching
 
 
 def test_routing_labels():

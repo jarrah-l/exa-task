@@ -33,7 +33,7 @@ class SearchPipeline:
                  tags: TagResolver | None = None, verifier: Verifier | None = None,
                  verify_default: bool = False, total_deadline_ms: float = 1000, hints_default: bool = False,
                  synonyms: Synonyms | None = None, vector_from_query: bool = False,
-                 speculative: bool = False):
+                 speculative: bool = False, concept_text_mode: str | None = None):
         self.domain = domain
         self.parser = parser
         self.executor = executor
@@ -46,6 +46,9 @@ class SearchPipeline:
         # Latency switch: the vector half of text search embeds the raw query, which is prefetched while
         # the LLM parses, instead of the plan's text query, which can only be embedded after it.
         self.vector_from_query = vector_from_query
+        # Experiment: text search mode for text queries made only of parser-normalised concepts. Keyword
+        # matching on a concept stems "developer" into "Business Development"; meaning should decide.
+        self.concept_text_mode = concept_text_mode
         # Latency switch: text search on the raw query (per possible target) starts with the request and
         # runs while the LLM parses; retrieval uses it unless the plan scopes text search further.
         self.speculative = speculative
@@ -92,6 +95,8 @@ class SearchPipeline:
         ex = route(plan, self.domain.catalog, backends)
         if self.vector_from_query and ex.text_query:
             ex.vector_text = query
+        if self.concept_text_mode and ex.text_query and not ex.text_is_free and ex.text_mode == "hybrid":
+            ex.text_mode = self.concept_text_mode
         ex.notes.extend(self._coverage_notes(plan))
         trace.record("route", route=ex.route, execution_plan=ex.to_dict())
         notes: list[str] = []

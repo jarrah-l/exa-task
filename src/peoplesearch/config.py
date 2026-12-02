@@ -81,6 +81,9 @@ class Settings(BaseSettings):
     vector_from_query: bool = True
     # Latency: run text search on the raw query while the LLM parses, and reuse it when the plan allows.
     speculative_text: bool = False
+    # Experiment, off: text search mode ("vector") when the text query is made only of constraint values
+    # the parser normalised into concepts, so stemmed keywords can't match "developer" to "Development".
+    concept_text_mode: str | None = None
     # Show the LLM parser the vocabulary values that contain words of the query, so it can answer with
     # real values (resolved from stored vectors, no embedding call). Requests can override with ?hints=.
     vocab_hints: bool = False

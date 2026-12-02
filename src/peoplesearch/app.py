@@ -96,4 +96,5 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
     return SearchPipeline(domain, parser, executor, Backends.parse(settings.backends), tags,
                           verifier=make_verifier(settings), verify_default=settings.verify_enabled,
                           total_deadline_ms=settings.total_deadline_ms, hints_default=settings.vocab_hints,
-                          synonyms=Synonyms.load(settings.synonyms_path), vector_from_query=settings.vector_from_query, speculative=settings.speculative_text)
+                          synonyms=Synonyms.load(settings.synonyms_path), vector_from_query=settings.vector_from_query, speculative=settings.speculative_text,
+                          concept_text_mode=settings.concept_text_mode)
