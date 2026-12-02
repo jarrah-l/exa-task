@@ -20,6 +20,8 @@ _RULES = """Rules for the criteria:
   ("include their title", "extract ...") and soft preferences ("prioritise ...").
 - Plain language about the {entity}, the way a person reading a profile would check them
   ("currently works as an attorney", "has worked at JPMorgan Chase"), never field names or code.
+- They describe the final request exactly: every condition in it, nothing it dropped, and no notes
+  about what was changed (that belongs in the reason).
 - One condition each; alternatives ("A or B") stay inside one criterion. Don't add conditions the
   request didn't ask for, and don't list synonyms: the reader knows "head of data" covers "Head of
   Data Science".
@@ -118,3 +120,33 @@ Tag its query types (any that apply): {types}
 Reply with JSON only:
 {{"results": [{{"n": <request number>, "query": "...", "criteria": ["..."], "checks": [...],
   "types": ["..."], "seed": <number of the example record that satisfies it>, "reason": "one sentence"}}]}}"""
+
+REFINE = """You curate a benchmark of search requests over one fixed dataset of {entity} records.
+The requests below were labelled: a judge checked every likely record against their criteria and
+found too few matches (often none). For each you get the original request, the current version,
+its criteria, and the judge's verdicts on the nearest candidates: per criterion, how often it was
+met, not met or unknown, with quotes from records that failed it.
+
+What the {entity} records contain, generated from the data:
+<profile>
+{profile}
+</profile>
+
+For each request, decide:
+  rewrite  relax or remove the criterion that kills the matches (the one most often not met),
+           keeping the subject, use case and as much of the original wording as possible: widen a
+           range, broaden to the parent category, accept past as well as current, drop a minor
+           qualifier or a location the data can't show. If the current criteria don't match the
+           current request (a stale condition, or notes about an earlier edit), fix that too.
+  drop     the subject itself is what's missing from this data.
+
+Tag its query types (any that apply): {types}
+
+{rules}
+
+Requests:
+{requests}
+
+Reply with JSON only:
+{{"results": [{{"n": <request number>, "action": "rewrite|drop", "query": "...", "criteria": ["..."],
+  "checks": [], "types": ["..."], "reason": "one sentence: which criterion failed and what you changed"}}]}}"""
