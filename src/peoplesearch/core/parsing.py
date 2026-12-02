@@ -46,7 +46,7 @@ Rules:
 - target is the entity type the user wants listed.
 - required=true only for what the user explicitly states and the data can check. Vague qualifiers are soft (required=false).
 - Never invent constraints, and never emit a closed value the query does not clearly state. A word naming a group of closed values is the set of values it covers. A closed value inferred rather than named is required=false.
-- Prefer a field over text_query when one fits; text_query holds only what no field captures, phrased for semantic search (null if nothing is left).
+- Every part of the request must end up in the plan. Prefer a field when one fits; whatever no field captures goes into text_query, phrased for semantic search (null only if nothing is left).
 - temporal: current | past | former (held before, and no longer) | any. A time-scoped fact is current unless the query places it elsewhere, and a time word applies only to the facts it modifies.
 - aggregate: "count" on a countable field ranks results by how many of their related records satisfy it, most first (still requiring at least one). Use it only when the user asks for the most / how many / a ranking by number; otherwise omit it.
 - limit: the number of results the user asks for ("top 5"); otherwise null.
