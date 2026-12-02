@@ -88,7 +88,8 @@ class SearchPipeline:
         text_query = route(plan, self.domain.catalog, backends).text_query if prefetch else None
         if text_query:
             prefetch([text_query])
-        plan = await self._resolve(plan, backends)
+        nested_ms: list[float] = []
+        plan = await self._resolve(plan, backends, nested_ms)
         t_resolve = time.perf_counter()
         trace.record("resolve", plan=plan.model_dump(mode="json"))
         ex = route(plan, self.domain.catalog, backends)
@@ -124,6 +125,7 @@ class SearchPipeline:
         timings = {
             "parse": round((t_parse - t0) * 1000, 1),
             "resolve": round((t_resolve - t_parse) * 1000, 1),
+            **({"nested": round(sum(nested_ms), 1), "nested_queries": len(nested_ms)} if nested_ms else {}),
             **out.timings_ms,
             **({"verify": t_verify} if t_verify else {}),
             "total": round((time.perf_counter() - t0) * 1000, 1),
@@ -138,13 +140,16 @@ class SearchPipeline:
             timings_ms=timings,
         )
 
-    async def _resolve(self, plan: QueryPlan, backends: Backends) -> QueryPlan:
+    async def _resolve(self, plan: QueryPlan, backends: Backends, nested_ms: list[float] | None = None) -> QueryPlan:
         """Attach data values and ids to the plan's constraints; nested ("where") plans are resolved and
         executed first, innermost first, and their result ids become the linking constraint's ``resolved``."""
         for c in plan.constraints:
             if c.where is not None:
-                c.where = await self._resolve(c.where, backends)
+                c.where = await self._resolve(c.where, backends, nested_ms)
+                t = time.perf_counter()
                 c.resolved = await self._run_nested(c, backends)
+                if nested_ms is not None:
+                    nested_ms.append(round((time.perf_counter() - t) * 1000, 1))
         plan = self.domain.resolver.resolve(self.synonyms.expand(plan))
         if self.tags:
             plan = await run_in_threadpool(self.tags.resolve, plan)

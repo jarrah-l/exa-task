@@ -41,9 +41,14 @@ def pct(xs, p):
 
 def summarise(rows: list[dict]) -> dict:
     lat = [r["latency_ms"] for r in rows]
+    parse = [(r["timings"] or {}).get("parse", 0) for r in rows]
+    nested = [(r["timings"] or {}).get("nested", 0) for r in rows]
     return {"n": len(rows), "P@min(10,n)": round(mean(r["p"] for r in rows), 3),
             "R@10": round(mean(r["r"] for r in rows), 3), "empty": sum(r["empty"] for r in rows),
-            "p50_ms": round(pct(lat, 50)), "p90_ms": round(pct(lat, 90))}
+            "p50_ms": round(pct(lat, 50)), "p90_ms": round(pct(lat, 90)),
+            "parse_p50": round(pct(parse, 50)), "parse_p90": round(pct(parse, 90)),
+            "nested_p90": round(pct(nested, 90)),
+            "llm_plans": sum(1 for r in rows if (r["plan"] or {}).get("parser") == "llm")}
 
 
 def main():
