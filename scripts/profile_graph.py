@@ -35,6 +35,10 @@ def main() -> None:
     ap.add_argument("runs")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--candidates", type=int, default=2000)
+    ap.add_argument("--split", help="profile only this split (e.g. heldout)")
+    ap.add_argument("--warm-split", help="first run this split's plans once, as the startup warmup would")
+    ap.add_argument("--first-only", action="store_true",
+                    help="time only each query's first run, as a user sees it (no EXPLAIN before it)")
     args = ap.parse_args()
     s = get_settings()
     db = Neo4jClient(s.neo4j_uri, s.neo4j_user, s.neo4j_password)
@@ -59,8 +63,31 @@ def main() -> None:
 
     rows = [json.loads(line) for line in open(args.runs)]
     rows = [r for r in rows if r.get("plan") and r.get("route") != "text"]
+    if args.warm_split:
+        t = time.perf_counter()
+        for r in rows:
+            if r.get("split") == args.warm_split:
+                plan = QueryPlan.model_validate(r["plan"])
+                if cons := graph_constraints(plan):
+                    graph.find(plan.target, cons, args.candidates)
+        print(f"warmed on {args.warm_split} in {(time.perf_counter() - t) * 1000:.0f} ms")
+    if args.split:
+        rows = [r for r in rows if r.get("split") == args.split]
     if args.limit:
         rows = rows[: args.limit]
+    if args.first_only:
+        firsts = []
+        for r in rows:
+            plan = QueryPlan.model_validate(r["plan"])
+            if cons := graph_constraints(plan):
+                t = time.perf_counter()
+                graph.find(plan.target, cons, args.candidates)
+                firsts.append(((time.perf_counter() - t) * 1000, r["query"]))
+        xs = [f for f, _ in firsts]
+        print(f"first find     n {len(xs)} p50 {pct(xs, .5)} p90 {pct(xs, .9)} max {pct(xs, 1)}")
+        for f, q in sorted(firsts, reverse=True)[:5]:
+            print(f"  {f:.0f} ms  {q}")
+        return
     out = []
     for r in rows:
         plan = QueryPlan.model_validate(r["plan"])

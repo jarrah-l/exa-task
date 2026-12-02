@@ -96,3 +96,11 @@ def build_pipeline(settings: Settings) -> SearchPipeline:
                           verifier=make_verifier(settings), verify_default=settings.verify_enabled,
                           total_deadline_ms=settings.total_deadline_ms, hints_default=settings.vocab_hints,
                           synonyms=Synonyms.load(settings.synonyms_path), vector_from_query=settings.vector_from_query, speculative=settings.speculative_text)
+
+
+def warm_graph_from_cache(pipeline: SearchPipeline, settings: Settings) -> int:
+    """Replay recent cached LLM plans against the graph (see ``core.warmup``); runs off the request path."""
+    from .core.warmup import warm_graph
+
+    plans = DiskCache(settings.api_cache_path, "llm_plans").recent_values(settings.graph_warmup_plans)
+    return warm_graph(pipeline.domain, plans, settings.max_graph_candidates, max_plans=settings.graph_warmup_plans)

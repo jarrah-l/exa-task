@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -12,7 +13,7 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 
-from peoplesearch.app import build_pipeline
+from peoplesearch.app import build_pipeline, warm_graph_from_cache
 from peoplesearch.config import get_settings
 from peoplesearch.core.backends import Backends
 from peoplesearch.core.results import SearchResponse
@@ -25,6 +26,8 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     state["pipeline"] = build_pipeline(settings)
     state["settings"] = settings
+    if settings.graph_warmup_plans:
+        threading.Thread(target=warm_graph_from_cache, args=(state["pipeline"], settings), daemon=True).start()
     yield
     state.clear()
 

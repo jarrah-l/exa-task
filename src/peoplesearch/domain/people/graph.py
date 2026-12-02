@@ -512,9 +512,11 @@ def compile_company_query(constraints: Sequence[Constraint], limit: int) -> tupl
     for c in constraints:
         if c is counted:
             continue
-        if c.where is not None and c.resolved is None and c.required and not c.negate:
-            # A nested plan about the company's own links: collect the qualifying companies (with how
-            # and how many) once, then filter on them.
+        if c.required and not c.negate and ((c.where is not None and c.resolved is None)
+                                            or (_scope_of(c) == STAFF and _anchored(c))):
+            # A fact about the company's people (a nested plan, or named schools/employers): collect the
+            # qualifying companies (with how and how many) once, walking out from the named entities,
+            # then filter on them. Checking it per company instead scans every company's staff.
             keys = _precomputed(COMPANY, [c], P)
             conds.append(f"c.key IN {keys}")
             chains.append(f"head([e IN {P.evidence[keys]} WHERE e.key = c.key])")

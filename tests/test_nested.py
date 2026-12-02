@@ -98,7 +98,7 @@ def test_employee_link_binds_unanchored_job_facts_to_the_same_job():
     ])
     link = Constraint(field="employee", op=Op.WHERE, value=[], where=founders, resolved=["p1", "p2"])
     cypher, params = compile_company_query([link], 10)
-    assert re.search(r"\(c\)<-\[(w_\d+):WORKED_AT\]-\(m_\d+:Person\)", cypher)
+    assert re.search(r"\((?:c|n_\d+:Company)\)<-\[(w_\d+):WORKED_AT\]-\(m_\d+:Person\)", cypher)
     assert ".seniority IN" in cypher and ["Founder"] in params.values()
     # The Apple job's own facts stay with that job (checked when the nested plan ran), not this one.
     assert ".function" not in cypher and ["Product"] not in params.values()
@@ -187,3 +187,28 @@ def test_linking_company_is_not_the_nested_plans_own_employer():
     cypher, params = compile_company_query([link], 10)
     keys = [k for k, v in params.items() if v == ["9"]]
     assert any(re.search(rf"NOT \w+\.key IN \${k}\b", cypher) for k in keys)
+
+
+def test_named_staff_facts_start_from_the_named_entities():
+    # "companies employing Berkeley alumni who used to work at Airbnb": one prelude per named fact,
+    # each walking out from the school or company rather than checking every company's staff.
+    cons = [Constraint(field="staff_school", op=Op.IN, value=["Berkeley"], resolved=["berkeley"]),
+            Constraint(field="staff_past_employer", op=Op.IN, value=["Airbnb"], resolved=["9"])]
+    cypher, _ = compile_company_query(cons, 10)
+    assert cypher.count("CALL (") == 2 and "EXISTS" not in cypher
+    assert re.search(r"c\.key IN k_\d+ AND c\.key IN k_\d+", cypher)
+
+
+def test_warmup_replays_cached_plans_through_the_graph_and_skips_bad_ones():
+    import json
+
+    from peoplesearch.core.warmup import warm_graph
+
+    graph = RecordingGraph()
+    graph.inlines = lambda c: False
+    blobs = [json.dumps(RAW).encode(), b"not json", json.dumps({"target": "person", "constraints": []}).encode()]
+    assert warm_graph(_domain(graph), blobs, 10) == 1
+    (target, constraints), = graph.calls
+    assert target == PERSON
+    nested = next(c for c in constraints if c.where is not None)
+    assert nested.resolved == []  # executed separately at search time, so it arrives as ids
